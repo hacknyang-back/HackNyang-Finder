@@ -1,0 +1,6 @@
+/target/
+/lab/
+/dist/
+/HackNyang_Finder_Master_Prompt_v1.1_KO.txt
+/*.bundle
+__pycache__/
