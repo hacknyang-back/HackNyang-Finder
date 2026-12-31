@@ -14,7 +14,7 @@ use windows_sys::Win32::{
     System::JobObjects::*,
 };
 
-const BAD: &str = "문서 분석기 응답 오류";
+const BAD: &str = "분석기 응답 오류";
 const IO: &str = "읽기 실패 또는 파일 변경";
 const LIMIT: usize = 4 << 20;
 
@@ -127,8 +127,14 @@ fn restrict(child: &Child) -> Result<Job> {
     }
 }
 pub(super) fn read(r: &Entry, c: &Control) -> std::result::Result<Document, String> {
-    if r.meta.size > MAX_FILE as u64 {
-        return Err("문서 16MiB 초과".into());
+    let input = load(r, c, MAX_FILE)?;
+    let data = run(input, c, "--read-document", &r.ext, LIMIT)?;
+    r.reader().map_err(|_| IO)?;
+    unpack(&data)
+}
+pub(crate) fn load(r: &Entry, c: &Control, max: usize) -> std::result::Result<Vec<u8>, String> {
+    if r.meta.size > max as u64 {
+        return Err(format!("파일 {}MiB 초과", max >> 20));
     }
     if r.sensitive() {
         return Err("민감한 위치 · 본문 검사 제외".into());
@@ -144,7 +150,7 @@ pub(super) fn read(r: &Entry, c: &Control) -> std::result::Result<Document, Stri
         if !c.tick(n) {
             return Err("취소".into());
         }
-        if input.len() + n > MAX_FILE {
+        if input.len() + n > max {
             return Err(IO.into());
         }
         input.extend_from_slice(&block[..n])
@@ -152,8 +158,17 @@ pub(super) fn read(r: &Entry, c: &Control) -> std::result::Result<Document, Stri
     if input.len() as u64 != r.meta.size || meta(&f).ok() != Some(r.meta) {
         return Err(IO.into());
     }
+    Ok(input)
+}
+pub(crate) fn run(
+    input: Vec<u8>,
+    c: &Control,
+    action: &str,
+    kind: &str,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, String> {
     let mut child = Command::new(std::env::current_exe().map_err(|_| BAD)?)
-        .args(["--read-document", &r.ext])
+        .args([action, kind])
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -174,7 +189,7 @@ pub(super) fn read(r: &Entry, c: &Control) -> std::result::Result<Document, Stri
     let reader = thread::spawn(move || {
         let mut bytes = vec![];
         output
-            .take(LIMIT as u64 + 1)
+            .take(limit as u64 + 1)
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
@@ -203,10 +218,10 @@ pub(super) fn read(r: &Entry, c: &Control) -> std::result::Result<Document, Stri
     result?;
     write.map_err(|_| BAD)?.map_err(|_| BAD)?;
     let data = read.map_err(|_| BAD)?.map_err(|_| BAD)?;
-    if data.len() > LIMIT || meta(&f).ok() != Some(r.meta) {
+    if data.len() > limit {
         return Err(IO.into());
     }
-    unpack(&data)
+    Ok(data)
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 [package]
 name = "HackNyangFinder"
-version = "0.2.0-preview.2"
+version = "0.3.0-preview.1"
 edition = "2024"
 license = "Apache-2.0"
-include = ["src/**", "app.manifest", "build.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "NOTICE.txt"]
+include = ["src/**", "tools/codec.cmd", "app.manifest", "build.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "NOTICE.txt"]
 
 [dependencies]
 quick-xml = "=0.42.0"
@@ -27,3 +27,7 @@ panic = "abort"
 
 
 
+
+[features]
+default = ["fingerprint"]
+fingerprint = []

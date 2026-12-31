@@ -14,6 +14,9 @@ if '--bench' in sys.argv:
     res=subprocess.check_output(['cargo','test','--offline','--release','--locked','--no-run','--message-format=json'],env=env)
     binaries=[row['executable'] for row in map(json.loads,res.splitlines()) if row.get('executable') and row.get('profile',{}).get('test')]
     subprocess.run([sys.executable,'tools/metrics.py',binaries[-1]],check=True)
+elif '--size' in sys.argv:
+    subprocess.run(['cargo','build','--release','--no-default-features','--offline','--locked'],env=env,check=True)
+    print('without fingerprint',Path('target/release/HackNyangFinder.exe').stat().st_size)
 else:
     subprocess.run(['cargo','build','--release','--offline','--locked'],env=env,check=True)
     subprocess.run([sys.executable,'tools/package.py'],check=True)

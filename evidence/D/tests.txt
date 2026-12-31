@@ -1,0 +1,55 @@
+﻿
+running 40 tests
+test check::bench ... ignored, 10만 건은 단독 실행
+test check::d03_attributes ... ok
+test check::d03_writer_and_replacement ... ok
+test check::d05_partial ... ok
+test check::s03_delete_resync ... ok
+test check::s03_reconcile ... ok
+test check::s03_s04 ... ok
+test digest::standard ... ok
+test docs::legacy::hwp_trailer_requires_crc_and_size ... ok
+test docs::legacy::tests::hwp5_body ... HWP_FIXTURE 시험폴더
+ok
+test docs::legacy::tests::hwp5_long_size_and_truncated_controls ... ok
+test docs::legacy::tests::hwp5_preview_damage_and_protection ... ok
+test docs::view::tests::m02_changes ... ok
+test docs::view::tests::m02_context ... ok
+test docs::view::tests::m02_empty_partial ... ok
+test docs::view::tests::m02_versions ... ok
+test docs::worker::malformed_reply ... ok
+test music::fingerprint::insufficient_audio ... ok
+test music::fingerprint::short_sound_then_silence ... ok
+test music::mp3::tests::bounds ... ok
+test music::mp3::tests::flags_and_large_sizes ... ok
+test music::mp3::tests::tag_inside_last_frame_is_audio ... ok
+test music::mp3::tests::tags ... ok
+test music::preview_header ... ok
+test plan::tests::d01_d02 ... ok
+test plan::tests::d03_d04_d06_d07 ... ok
+test plan::tests::d03_streams_extensions_and_manual ... ok
+test query::tests::s01_composed_text_is_literal ... ok
+test query::tests::s01_s02 ... ok
+test ui::p03_dpi_layout ... 모의 100% 큰글씨=false 컨트롤 59개
+모의 100% 큰글씨=true 컨트롤 59개
+모의 125% 큰글씨=false 컨트롤 59개
+모의 125% 큰글씨=true 컨트롤 59개
+모의 150% 큰글씨=false 컨트롤 59개
+모의 150% 큰글씨=true 컨트롤 59개
+모의 200% 큰글씨=false 컨트롤 59개
+모의 200% 큰글씨=true 컨트롤 59개
+ok
+test vault::batch_review ... ok
+test vault::d06_revalidate_before_transfer ... ok
+test vault::r01_r02 ... RESTORED 시험폴더
+ok
+test vault::r03_r04_r06 ... ok
+test vault::r05 ... ok
+test vault::r06_junction_after_review ... ok
+test vault::r06_reject_redirect ... ok
+test vault::r07_simulated ... ok
+test vault::s04_denied ... ok
+test vault::witness ... ignored, 독립 검사기에서 시험 전후 상태를 확인
+
+test result: ok. 38 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.61s
+

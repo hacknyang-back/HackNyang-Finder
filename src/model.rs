@@ -54,6 +54,7 @@ pub struct Line {
 
 #[derive(Default)]
 pub struct Page {
+    pub preview: Option<crate::music::Preview>,
     pub order: Vec<usize>,
     pub rows: Arc<Rows>,
     pub items: Vec<Line>,
@@ -129,6 +130,7 @@ impl Page {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub acoustic: bool,
     pub mode: u16,
     pub text: String,
     pub col: i32,
@@ -145,6 +147,9 @@ pub struct View {
 }
 
 pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
+    if v.mode == 53 {
+        return crate::music::render(rows, v, c);
+    }
     if (48..=50).contains(&v.mode) {
         return crate::docs::render(rows, report, v, c);
     }

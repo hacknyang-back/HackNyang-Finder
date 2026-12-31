@@ -1,7 +1,7 @@
 """실제 1만 개의 짧은 파일로 GUI 질의와 재검사를 분리해 잰다."""
 import gui as g
 from pathlib import Path
-import tempfile,subprocess,time,sys,shutil
+import tempfile,subprocess,time,sys,shutil,os
 from statistics import median
 def make():
     assert shutil.disk_usage('lab').free>512*1024**2
@@ -57,6 +57,6 @@ if __name__=='__main__':
         root=make()
         saved.write_text(root.name)
     for path in sys.argv[1:]:
-        print(Path(path).parent.name)
+        print(os.environ.get("FINDER_STAGE",Path(path).parent.name))
         run(Path(path).resolve(),root)
 

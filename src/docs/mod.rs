@@ -3,7 +3,7 @@ mod legacy;
 mod package;
 mod pdf;
 mod view;
-mod worker;
+pub(crate) mod worker;
 
 use crate::{
     digest::{Digest, hash},

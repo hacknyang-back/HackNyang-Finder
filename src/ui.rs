@@ -232,6 +232,13 @@ fn controls(h: HWND) {
             (50, "관련 버전"),
             (51, "공백 완화 꺼짐"),
             (52, "상세 보기"),
+            (53, "음악 비교"),
+            (54, "음향 지문 꺼짐"),
+            (55, "A 듣기"),
+            (56, "B 듣기"),
+            (57, "중지"),
+            (58, "차이 A"),
+            (59, "차이 B"),
             (10, "파일 찾기"),
             (11, "용량 많이 쓰는 것 보기"),
             (12, "두 폴더 비교"),
@@ -399,7 +406,20 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         pos(8, 14, 248, left - 8, b - 556);
         pos(26, w - right, 145, right - 12, 28);
         pos(9, w - right, 176, right - 14, b - 341);
-        pos(5, left + 14, 225, w - left - right - 24, b - 389);
+        pos(5, left + 14, 265, w - left - right - 24, b - 429);
+        let mut dx = left + 14;
+        for (id, len) in [
+            (53, 108),
+            (54, 151),
+            (55, 80),
+            (56, 80),
+            (58, 80),
+            (59, 80),
+            (57, 66),
+        ] {
+            pos(id, dx, 224, len, 34);
+            dx += len + 4;
+        }
         let mut dx = left + 14;
         for (id, len) in [(48, 171), (49, 112), (50, 108), (51, 157), (52, 105)] {
             pos(id, dx, 184, len, 34);
@@ -451,6 +471,7 @@ impl App {
         set(self.h, 7, s)
     }
     fn display(&self, p: Arc<Page>) {
+        crate::music::stop();
         unsafe {
             let n = p.len();
             set(self.h, 9, &p.note);
@@ -524,7 +545,11 @@ impl App {
                         self.busy = false;
                         self.due = None;
                         self.display(Arc::default());
-                        self.status("입력한 글자로 찾으려면 문서 속 글자 찾기를 누르세요.");
+                        self.status(if self.v.mode == 53 {
+                            "파일 찾기를 눌러 음악을 다시 선택하세요."
+                        } else {
+                            "입력한 글자로 찾으려면 문서 속 글자 찾기를 누르세요."
+                        });
                         return;
                     }
                     self.v.text = get(h, 1).to_string_lossy().into();
@@ -798,9 +823,34 @@ impl App {
                     self.v.roots = self.saved_roots.clone();
                     self.start()
                 }
-                48..=50 => {
+                54 => {
+                    if !cfg!(feature = "fingerprint") {
+                        self.status("음향 지문을 제외한 빌드입니다.");
+                        return;
+                    }
+                    self.v.acoustic = !self.v.acoustic;
+                    set(
+                        h,
+                        54,
+                        if self.v.acoustic {
+                            "음향 지문 켜짐"
+                        } else {
+                            "음향 지문 꺼짐"
+                        },
+                    );
+                    if self.v.mode == 53 {
+                        self.refresh()
+                    }
+                }
+                57 => {
+                    if crate::music::stop() {
+                        self.status("재생 중지")
+                    }
+                }
+                55 | 56 | 58 | 59 => self.status(crate::music::play(&p, id)),
+                48..=50 | 53 => {
                     self.v.selected.clear();
-                    if id == 49 {
+                    if id == 49 || id == 53 {
                         let mut indices = selected(h);
                         if indices.is_empty() && p.len() == 2 {
                             indices.extend([0, 1]);
@@ -813,7 +863,11 @@ impl App {
                             }
                         }
                         if self.v.selected.len() != 2 {
-                            self.status("목록에서 문서 두 개를 Ctrl로 선택하세요.");
+                            self.status(if id == 53 {
+                                "목록에서 MP3 두 개를 Ctrl로 선택하세요."
+                            } else {
+                                "목록에서 문서 두 개를 Ctrl로 선택하세요."
+                            });
                             return;
                         }
                     }
@@ -1033,6 +1087,7 @@ pub fn run() {
                 app.pump()
             }
         }
+        crate::music::stop();
         app.j.close();
         for f in app.fonts {
             DeleteObject(f);

@@ -1,0 +1,12 @@
+@echo off
+setlocal
+if not defined VCToolsInstallDir (
+  for /f "usebackq tokens=*" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%v\VC\Auxiliary\Build\vcvars64.bat" >nul
+)
+if "%1"=="test" (
+  cl /nologo /W4 /O2 /utf-8 /EHsc /MT /std:c++17 tools\make_music.cpp /Folab\make_music.obj /Felab\make_music.exe mfplat.lib mfreadwrite.lib mfuuid.lib ole32.lib mf.lib
+  exit /b
+)
+cl /nologo /W4 /WX /O2 /utf-8 /EHsc /std:c++17 /MT /c src\music\decode.cpp /Fo"%OUT_DIR%\decode.obj" || exit /b 1
+lib /nologo /OUT:"%OUT_DIR%\decode.lib" "%OUT_DIR%\decode.obj"
+

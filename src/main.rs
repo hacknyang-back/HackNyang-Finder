@@ -2,6 +2,7 @@
 
 mod digest;
 mod model;
+mod music;
 mod plan;
 mod query;
 mod scan;
@@ -15,7 +16,12 @@ mod vault;
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|s| s == "--read-document") {
+    let arg = args.next().unwrap_or_default();
+    if arg == "--read-mp3" {
+        music::child();
+        return;
+    }
+    if arg == "--read-document" {
         docs::child(&args.next().unwrap_or_default().to_string_lossy());
         return;
     }
