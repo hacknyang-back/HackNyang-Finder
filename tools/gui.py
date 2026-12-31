@@ -100,6 +100,11 @@ def test():
     assert f'논리 {logical} B · 할당 {allocated} B' in get(7)
     snap('space')
     click(12);done('같은 경로');assert '다른 경로' in get(7) and 'A에만' in get(7) and 'B에만' in get(7)
+    if ctl(13):
+        click(13);done('후보 2개');snap('duplicates')
+        click(31);done('선택 2개');assert count()==2;snap('plan')
+        click(35);done('선택 0개')
+        click(35);done('선택 2개')
     click(10);done()
     click(17);wait(lambda:'취소' in get(7))
     click(15);done('결과 8개')

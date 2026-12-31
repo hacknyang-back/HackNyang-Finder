@@ -77,11 +77,12 @@ fn selected(h:HWND)->Vec<usize>{unsafe{
 fn controls(h:HWND){unsafe{
     for (id,title) in [
         (1,""),(2,""),(3,"폴더 선택…"),(4,"범위 추가"),(5,""),(6,"검색냥   /   파일 찾기"),(7,"먼저 폴더를 고르거나 여기에 끌어 놓으세요."),(8,""),(9,""),
+        (13,"똑같은 파일 찾기"),(31,"정리 계획 보기"),(32,"남길 파일 지정"),(33,"그룹 제외"),(34,"선택만 비교"),(35,"두 볼륨에 보존"),(36,""),(37,"왜 같나요?"),(38,"결과 복사"),(39,"이 폴더 보호"),(40,"내역과 복원"),(41,"규칙 초기화"),
         (10,"파일 찾기"),(11,"용량 많이 쓰는 것 보기"),(12,"두 폴더 비교"),(29,"보호 추가"),(30,"제외 추가"),(14,"글씨 크게"),(15,"다시 검사"),(16,"일시 정지"),(17,"취소"),(18,"조용히 검사"),(19,"범위 비우기"),
         (20,"경로 복사"),(21,"폴더에서 보기"),(22,"평문 찾기"),(23,"저장"),(24,"불러옴"),(25,"선택 범위"),(26,"상세 정보"),(27,"이름 · 조건"),(28,"폴더 경로")
     ]{
         let (class,style,ex)=match id{
-            1|2=>(w!("EDIT"),ES_AUTOHSCROLL as u32,WS_EX_CLIENTEDGE),
+            1|2|36=>(w!("EDIT"),ES_AUTOHSCROLL as u32,WS_EX_CLIENTEDGE),
             8|9=>(w!("EDIT"),(ES_READONLY|ES_MULTILINE|ES_AUTOVSCROLL) as u32|WS_VSCROLL,WS_EX_CLIENTEDGE),
             5=>(WC_LISTVIEWW,LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,WS_EX_CLIENTEDGE),
             6|7|25..=28=>(w!("STATIC"),0,0),
@@ -98,6 +99,7 @@ fn controls(h:HWND){unsafe{
     }
     SendMessageW(ctl(h,1),EM_SETCUEBANNER,1,w!("예)  ㄷㅋ   또는   ext:pdf,hwp  -백업") as _);
     SendMessageW(ctl(h,2),EM_SETCUEBANNER,1,w!("폴더를 고른 뒤 범위에 추가하세요") as _);
+    SendMessageW(ctl(h,36),EM_SETCUEBANNER,1,w!("목표 1GiB") as _);
     DragAcceptFiles(h,1);
 }}
 fn layout(h:HWND,big:bool,fonts:&mut [HFONT;2],renew:bool){unsafe{
@@ -119,11 +121,15 @@ fn layout(h:HWND,big:bool,fonts:&mut [HFONT;2],renew:bool){unsafe{
     pos(22,w-278,54,112,34);pos(23,w-162,54,72,34);pos(24,w-88,54,74,34);
     pos(3,w-278,95,130,34);pos(4,w-144,95,130,34);
     let left=if w>940{188}else{146};let right=if w>1060{232}else{0};
-    pos(29,14,178,left-8,31);pos(30,14,212,left-8,31);pos(25,16,145,left,28);pos(8,14,248,left-8,b-508);
-    pos(26,w-right,145,right-12,28);pos(9,w-right,176,right-14,b-275);
-    pos(5,left+14,186,w-left-right-24,b-285);
+    pos(29,14,178,left-8,31);pos(30,14,212,left-8,31);pos(25,16,145,left,28);pos(8,14,248,left-8,b-556);
+    pos(26,w-right,145,right-12,28);pos(9,w-right,176,right-14,b-323);
+    pos(5,left+14,186,w-left-right-24,b-333);
+    pos(13,left+489,140,184,38);
+    let bw=(w-28)/8;
+    for (i,id) in [32,33,34,35,36,31,37,41].into_iter().enumerate(){pos(id,14+bw*i as i32,b-137,bw-4,34);}
+    for (i,id) in [39,38,40].into_iter().enumerate(){pos(id,316+146*i as i32,b-91,142,35);}
     pos(10,left+14,140,108,38);pos(11,left+126,140,222,38);pos(12,left+352,140,133,38);
-    for (i,id) in [15,16,17,18,19].into_iter().enumerate(){pos(id,14,b-254+33*i as i32,left-8,31);}
+    for (i,id) in [15,16,17,18,19].into_iter().enumerate(){pos(id,14,b-302+33*i as i32,left-8,31);}
     pos(20,14,b-91,138,35);pos(21,156,b-91,156,35);pos(7,16,b-48,w-30,46);
     for (i,x) in [190,100,120,150,450].into_iter().enumerate(){SendMessageW(ctl(h,5),LVM_SETCOLUMNWIDTH,i,scale(if big{x*5/4}else{x})as _);}
 }}
@@ -153,7 +159,7 @@ impl App{
         self.due=None;
         if self.v.roots.is_empty(){self.status("먼저 검사할 폴더를 추가하세요.");return}
         if !self.j.done&&self.v.mode!=10{self.status("범위 검사가 끝나면 계산합니다.");return}
-        self.busy=true;self.j.refresh(self.v.clone())
+        self.busy=true;self.status("결과 계산 중…");self.j.refresh(self.v.clone())
     }
     fn command(&mut self,id:u16,arg:i32){unsafe{
         let h=self.h;
@@ -169,7 +175,7 @@ impl App{
                     Err(e)=>self.status(&e.to_string())
                 }
             },
-            10..=12=>{self.v.text=get(h,1).to_string_lossy().into();self.v.content.clear();self.v.mode=id;self.v.col=-1;set(h,6,&format!("검색냥   /   {}",get(h,id).to_string_lossy()));self.v.selected.clear();self.refresh()},
+            10..=13|31=>{self.v.text=get(h,1).to_string_lossy().into();self.v.content.clear();self.v.mode=id;self.v.target=if id==31{get(h,36).to_string_lossy().trim().to_owned()}else{String::new()};self.v.col=-1;set(h,6,&format!("검색냥   /   {}",get(h,id).to_string_lossy()));if id!=31{self.v.selected.clear()}self.refresh()},
             14=>{self.big=!self.big;set(h,14,if self.big{"기본 글씨"}else{"글씨 크게"});layout(h,self.big,&mut self.fonts,true)},
             15=>self.start(),
             16=>{let was=self.j.scan.pause.fetch_xor(true,Ordering::Relaxed);set(h,16,if was{"일시 정지"}else{"계속"});self.status(if was{"계속 검사합니다."}else{"일시 정지"})},
@@ -182,6 +188,37 @@ impl App{
                 self.v.mode=10;self.v.content=s;self.v.text.clear();self.refresh()},
             23=>{self.saved=get(h,1).to_string_lossy().into();self.status("이 창을 닫을 때까지 조건을 기억합니다.")},
             24=>set(h,1,&self.saved),
+            32|33|34=>{
+                let indices=selected(h);
+                if indices.is_empty(){self.status("목록에서 파일을 먼저 선택하세요.");return}
+                if id==34{self.v.selected.clear()}
+                for i in indices{
+                    if let Some(l)=p.items.get(i)&&let Some(r)=p.file(l){
+                        if id==34{self.v.selected.insert(r.path.clone());}
+                        else if l.group>0&&id==32{self.v.keep.insert(r.path.clone());}
+                        else if l.group>0{self.v.omit.insert(r.path.clone());}
+                        else{self.status("똑같은 파일 찾기에서 그룹을 선택하세요.");return}
+                    }
+                }
+                if id==34&&self.v.selected.len()<2{self.v.selected.clear();self.status("비교할 파일을 두 개 이상 선택하세요.");return}
+                self.v.mode=13;self.v.col=-1;self.refresh()
+            },
+            35=>{self.v.two=!self.v.two;set(h,35,if self.v.two{"두 볼륨 ✓"}else{"두 볼륨에 보존"});self.refresh()},
+            37=>{MessageBoxW(h,w!("크기와 SHA-256을 확인하고 주 데이터를 처음부터 끝까지 대조합니다.\n추가 스트림, 권한, 시간, 위치, 소유권과 보존 가치는 일치 판정에 포함되지 않습니다.\n일치본 미발견은 현재 검사한 범위에만 해당합니다."),w!("왜 같은 파일인가요?"),MB_OK);},
+            38=>{
+                let mut csv=String::from("번호,크기_바이트,그룹,판정\r\n");
+                for (i,l) in p.items.iter().enumerate(){
+                    let k=p.cell(i,2);
+                    let safe:String=k.chars().filter(|x|x.is_alphanumeric()||*x==' ').collect();
+                    csv+=&format!("{},{},{},{}\r\n",i+1,l.size,l.group,safe)
+                }
+                copy(h,csv.into());self.status("경로와 이름을 가린 CSV를 복사했습니다.")
+            },
+            39=>if let Some(r)=picked()&&let Some(dir)=r.path.parent(){
+                self.v.roots.push((dir.into(),Role::Protect));self.start()
+            },
+            40=>{MessageBoxW(h,w!("실제 파일 이동이 잠겨 있습니다. 이 프리뷰에서 실행한 작업과 복원할 파일은 없습니다.\n시험용 보관함과 저널은 프리뷰에서 열 수 없습니다."),w!("작업 내역과 복원"),MB_OK);},
+            41=>{self.v.omit.clear();self.v.keep.clear();self.v.selected.clear();self.v.two=false;self.v.target.clear();set(h,36,"");set(h,35,"두 볼륨에 보존");self.refresh()},
             90|91=>layout(h,self.big,&mut self.fonts,id==91),
             92=>self.status("끌어온 폴더를 확인하고 범위 추가를 누르세요."),
             93=>{self.v.desc=self.v.col==arg&&!self.v.desc;self.v.col=arg;self.refresh()},
@@ -193,6 +230,9 @@ impl App{
         let q=QUEUE.with_borrow_mut(std::mem::take);
         for (id,n) in q{self.command(id,n)}
         if self.due.is_some_and(|d|Instant::now()>=d){self.refresh()}
+        if self.busy&&self.j.done&&!self.j.scan.pause.load(Ordering::Relaxed){
+            self.status(&format!("검사 중 · 발견 {}개 · {} 읽음 · {}",self.j.rows.len(),unit(self.j.filter.bytes.load(Ordering::Relaxed)),self.j.report.summary()));
+        }
         while let Ok((id,event))=self.j.rx.try_recv(){
             match event{
                 Event::Progress(n,s) if id==self.j.id=>self.status(&format!("발견 {n}개 · {s}")),

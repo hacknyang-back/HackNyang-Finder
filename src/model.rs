@@ -61,6 +61,7 @@ pub fn render(rows:Arc<Rows>,report:&Report,v:&View,c:&Control)->Result<Page,Str
     p.note="목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
     match v.mode{
         11=>crate::space::capacity(&mut p,v,&found),
+        13|31=>crate::plan::build(&mut p,v,&found,report,c)?,
         12=>crate::space::pair(&mut p,v,&found,c,!issues.issues.is_empty())?,
         _=>()
     }
