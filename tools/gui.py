@@ -63,7 +63,10 @@ def snap(name,mask=True):
         row=raw[i*w*4:(i+1)*w*4]
         rgb=bytearray(w*3);rgb[::3]=row[2::4];rgb[1::3]=row[1::4];rgb[2::3]=row[::4];out+=b'\0'+rgb
     def chunk(t,d):return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
-    Path('evidence/'+(os.environ.get('FINDER_EVIDENCE','') if '/' not in name else '')+name+'.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,b,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(out))+chunk(b'IEND',b''))
+    folder=Path(os.environ.get('FINDER_EVIDENCE_ROOT','evidence'))
+    dest=folder/(os.environ.get('FINDER_EVIDENCE','') if '/' not in name else '')/(name+'.png')
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    dest.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,b,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(out))+chunk(b'IEND',b''))
     g.DeleteObject(bmp);g.DeleteDC(m);u.ReleaseDC(h,dc)
 def fixture():
     base=Path(tempfile.mkdtemp(dir='lab')).absolute()
