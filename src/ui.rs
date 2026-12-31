@@ -77,8 +77,8 @@ fn selected(h:HWND)->Vec<usize>{unsafe{
 fn controls(h:HWND){unsafe{
     for (id,title) in [
         (1,""),(2,""),(3,"폴더 선택…"),(4,"범위 추가"),(5,""),(6,"검색냥   /   파일 찾기"),(7,"먼저 폴더를 고르거나 여기에 끌어 놓으세요."),(8,""),(9,""),
-        (10,"파일 찾기"),(14,"글씨 크게"),(15,"다시 검사"),(16,"일시 정지"),(17,"취소"),(18,"조용히 검사"),(19,"범위 비우기"),
-        (20,"경로 복사"),(21,"폴더에서 보기"),(22,"평문 찾기"),(23,"조건 기억"),(24,"불러오기"),(25,"선택 범위"),(26,"상세 정보"),(27,"이름 · 조건"),(28,"폴더 경로")
+        (10,"파일 찾기"),(11,"용량 많이 쓰는 것 보기"),(12,"두 폴더 비교"),(29,"보호 추가"),(30,"제외 추가"),(14,"글씨 크게"),(15,"다시 검사"),(16,"일시 정지"),(17,"취소"),(18,"조용히 검사"),(19,"범위 비우기"),
+        (20,"경로 복사"),(21,"폴더에서 보기"),(22,"평문 찾기"),(23,"저장"),(24,"불러옴"),(25,"선택 범위"),(26,"상세 정보"),(27,"이름 · 조건"),(28,"폴더 경로")
     ]{
         let (class,style,ex)=match id{
             1|2=>(w!("EDIT"),ES_AUTOHSCROLL as u32,WS_EX_CLIENTEDGE),
@@ -119,10 +119,10 @@ fn layout(h:HWND,big:bool,fonts:&mut [HFONT;2],renew:bool){unsafe{
     pos(22,w-278,54,112,34);pos(23,w-162,54,72,34);pos(24,w-88,54,74,34);
     pos(3,w-278,95,130,34);pos(4,w-144,95,130,34);
     let left=if w>940{188}else{146};let right=if w>1060{232}else{0};
-    pos(25,16,145,left,28);pos(8,14,176,left-8,b-436);
+    pos(29,14,178,left-8,31);pos(30,14,212,left-8,31);pos(25,16,145,left,28);pos(8,14,248,left-8,b-508);
     pos(26,w-right,145,right-12,28);pos(9,w-right,176,right-14,b-275);
     pos(5,left+14,186,w-left-right-24,b-285);
-    pos(10,left+14,140,146,38);
+    pos(10,left+14,140,108,38);pos(11,left+126,140,222,38);pos(12,left+352,140,133,38);
     for (i,id) in [15,16,17,18,19].into_iter().enumerate(){pos(id,14,b-254+33*i as i32,left-8,31);}
     pos(20,14,b-91,138,35);pos(21,156,b-91,156,35);pos(7,16,b-48,w-30,46);
     for (i,x) in [190,100,120,150,450].into_iter().enumerate(){SendMessageW(ctl(h,5),LVM_SETCOLUMNWIDTH,i,scale(if big{x*5/4}else{x})as _);}
@@ -152,6 +152,7 @@ impl App{
     fn refresh(&mut self){
         self.due=None;
         if self.v.roots.is_empty(){self.status("먼저 검사할 폴더를 추가하세요.");return}
+        if !self.j.done&&self.v.mode!=10{self.status("범위 검사가 끝나면 계산합니다.");return}
         self.busy=true;self.j.refresh(self.v.clone())
     }
     fn command(&mut self,id:u16,arg:i32){unsafe{
@@ -161,14 +162,14 @@ impl App{
         match id{
             1=>{self.v.text=get(h,1).to_string_lossy().into();self.v.content.clear();self.j.filter.cancel();self.j.view_id+=1;self.due=Some(Instant::now()+std::time::Duration::from_millis(65));},
             3=>if let Some(s)=choose(h){SetWindowTextW(ctl(h,2),wide(s).as_ptr());self.status("경로를 확인하고 범위에 추가하세요.")},
-            4=>{
+            4|29|30=>{
                 let raw=get(h,2);
                 match local(&PathBuf::from(raw)){
-                    Ok(path)=>{self.v.roots.retain(|(r,_)|r!=&path);self.v.roots.push((path,Role::Target));self.start()},
+                    Ok(path)=>{self.v.roots.retain(|(r,_)|r!=&path);self.v.roots.push((path,match id{29=>Role::Protect,30=>Role::Skip,_=>Role::Target}));self.start()},
                     Err(e)=>self.status(&e.to_string())
                 }
             },
-            10=>{self.v.content.clear();self.v.mode=id;self.v.selected.clear();self.refresh()},
+            10..=12=>{self.v.text=get(h,1).to_string_lossy().into();self.v.content.clear();self.v.mode=id;self.v.col=-1;set(h,6,&format!("검색냥   /   {}",get(h,id).to_string_lossy()));self.v.selected.clear();self.refresh()},
             14=>{self.big=!self.big;set(h,14,if self.big{"기본 글씨"}else{"글씨 크게"});layout(h,self.big,&mut self.fonts,true)},
             15=>self.start(),
             16=>{let was=self.j.scan.pause.fetch_xor(true,Ordering::Relaxed);set(h,16,if was{"일시 정지"}else{"계속"});self.status(if was{"계속 검사합니다."}else{"일시 정지"})},

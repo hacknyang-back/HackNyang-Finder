@@ -59,6 +59,11 @@ pub fn render(rows:Arc<Rows>,report:&Report,v:&View,c:&Control)->Result<Page,Str
     p.items=found.iter().map(|&i|Line{index:Some(i),size:p.rows[i].meta.size,..Default::default()}).collect();
     p.summary=format!("결과 {}개",p.items.len());
     p.note="목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
+    match v.mode{
+        11=>crate::space::capacity(&mut p,v,&found),
+        12=>crate::space::pair(&mut p,v,&found,c,!issues.issues.is_empty())?,
+        _=>()
+    }
     if v.col>=0{
         let rows=&p.rows;
         p.items.sort_unstable_by(|a,b|{
