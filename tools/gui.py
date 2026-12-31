@@ -1,4 +1,5 @@
-"""생성한 자료만 사용하는 Windows 창 인수 시험. Python 표준 라이브러리 전용."""
+﻿"""생성한 자료만 사용하는 Windows 창 인수 시험. Python 표준 라이브러리 전용."""
+from metrics import sample
 import ctypes as C, ctypes.wintypes as W, os, sys, tempfile, subprocess, time, struct, zlib
 from pathlib import Path
 u=C.windll.user32
@@ -41,7 +42,7 @@ def done(s='완료'):
     time.sleep(.105)
     wait(lambda:s in get(7))
     print(get(7),count())
-def snap(name):
+def snap(name,mask=True):
     time.sleep(.15)
     r=W.RECT()
     u.GetClientRect(h,C.byref(r))
@@ -49,7 +50,7 @@ def snap(name):
     dc=u.GetDC(h); m=g.CreateCompatibleDC(dc);bmp=g.CreateCompatibleBitmap(dc,w,b);old=g.SelectObject(m,bmp)
     assert u.PrintWindow(h,m,3)
     # 캡처에서 경로가 나올 수 있는 입력 칸, 범위와 목록 경로 열을 가린다.
-    for n in (2,8,5):
+    for n in ((2,8,5) if mask else ()):
         u.GetWindowRect(ctl(n),C.byref(r));u.MapWindowPoints(0,h,C.byref(r),2)
         if n==5:r.left+=558
         if r.left<r.right:g.PatBlt(m,r.left,r.top,r.right-r.left,r.bottom-r.top,0x00ff0062)
@@ -90,7 +91,20 @@ def test():
     print('창 표시 ms',round((time.perf_counter()-start)*1000,2))
     u.MoveWindow(h,10,10,1240,770,True)
     wait(lambda:ctl(1))
-    put(2,a);click(4);done()
+    put(1,'검색');assert get(1)=='검색';put(1,'')
+    print('입력 가능 ms',round((time.perf_counter()-start)*1000,2))
+    time.sleep(.35)
+    idle=sample(proc.pid);t=time.perf_counter()
+    time.sleep(3)
+    after=sample(proc.pid)
+    print('빈 창',after)
+    print('유휴 CPU 코어 1개 기준 %',round((after['cpu_ms']-idle['cpu_ms'])/(time.perf_counter()-t)/10,4))
+    put(2,a);t=time.perf_counter();click(4)
+    wait(lambda:count()>0)
+    first=time.perf_counter()
+    wait(lambda:'완료' in get(7))
+    print('첫 결과 / 검사 완료 ms',round((first-t)*1000,2),round((time.perf_counter()-t)*1000,2))
+    done()
     put(2,b);click(29);done()
     assert count()==8
     put(1,'ㄷㅋ');done('결과 2개');assert count()==2;snap('search')
@@ -103,19 +117,76 @@ def test():
     if ctl(13):
         click(13);done('후보 2개');snap('duplicates')
         click(31);done('선택 2개');assert count()==2;snap('plan')
+        put(36,'1KiB');done('선택 1개')
+        put(36,'');done('선택 2개')
         click(35);done('선택 0개')
         click(35);done('선택 2개')
     click(10);done()
     click(17);wait(lambda:'취소' in get(7))
     click(15);done('결과 8개')
+    click(14);wait(lambda:get(14)=='기본 글씨')
+    click(14);wait(lambda:get(14)=='글씨 크게')
+    click(18)
+    for d in (a,b):
+        (d/'big.txt').write_bytes(b'q'*(4<<20))
+    for n in range(60):(a/f'빈 파일{n}.txt').touch()
+    click(15)
+    wait(lambda:'완료' in get(7) and count()==70)
+    u.SendMessageW(ctl(5),4115,69,0)
+    assert u.SendMessageW(ctl(5),4135,0,0)>0
+    click(13)
+    wait(lambda:'검사 중' in get(7))
+    time.sleep(.15)
+    print('중복 검사 중',sample(proc.pid))
+    click(16);wait(lambda:'일시 정지' in get(7))
+    click(16)
+    t=time.perf_counter();click(17);wait(lambda:'취소' in get(7))
+    print('취소 피드백 ms',round((time.perf_counter()-t)*1000,2))
+    wait(lambda:sample(proc.pid)['threads']<=after['threads'])
+    print('작업 스레드 감소 확인 ms',round((time.perf_counter()-t)*1000,2))
+    time.sleep(.55)
+    print('취소 후',sample(proc.pid))
+    click(18)
+    for n in range(15):
+        click(10);click(15);wait(lambda:count()==70 and '완료' in get(7))
+        click(12);wait(lambda:'같은 경로' in get(7))
+        click(17);wait(lambda:'취소' in get(7))
+        if n in (0,9,14):
+            time.sleep(.6);print('반복',n+1,sample(proc.pid))
+    import _winapi
+    loop=a/'loop'
+    _winapi.CreateJunction(str(a),str(loop))
+    try:
+        click(10);click(15);wait(lambda:'링크·온라인 전용 1' in get(7) and count()==70)
+        print('정션 루프 제외',get(7))
+    finally:
+        if os.path.isjunction(loop):os.rmdir(loop)
+    click(19)
+    click(10)
+    put(2,a);click(4);wait(lambda:'완료' in get(7) and count()==66)
+    put(1,'네트워크');click(22);wait(lambda:'완료' in get(7) and count()==2)
+    print('평문 검색',get(7))
+    put(1,'');click(10);wait(lambda:'결과 66개' in get(7))
+    (a/'감시 변경.txt').write_text('watch',encoding='utf8')
+    wait(lambda:'결과 67개' in get(7));print('감시 반영',get(7))
+    put(1,'ㄷㅋ');wait(lambda:'결과 2개' in get(7))
+    click(23);put(1,'감시');wait(lambda:'결과 1개' in get(7))
+    click(24);wait(lambda:'결과 2개' in get(7))
+    print('검색 조건 복구',get(7))
+    u.MoveWindow(h,0,0,940,710,True)
+    wait(lambda:not u.IsWindowVisible(ctl(9)))
+    print('상세 접기, DPI',u.GetDpiForWindow(h))
+    click(17);wait(lambda:'취소' in get(7))
 if __name__=='__main__':
     a,b,logical,allocated=fixture()
     h=0
     start=time.perf_counter()
-    proc=subprocess.Popen([sys.argv[1]])
+    binary=Path(sys.argv[1]).resolve()
+    proc=subprocess.Popen([str(binary)],cwd=binary.parent)
     try:test()
     finally:
         if h:u.PostMessageW(h,16,0,0)
         try:print('종료',proc.wait(4))
         except subprocess.TimeoutExpired:proc.terminate();proc.wait()
+
 

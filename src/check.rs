@@ -1,28 +1,184 @@
-use crate::{scan::*,query::Query};
-use std::{path::PathBuf,fs};
-pub fn sandbox()->PathBuf{
-    let d=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lab");
+//! 고유한 로컬 시험 폴더에서만 실행하는 인수 시험.
+
+use crate::{ scan::*, query::Query };
+use std::{ path::PathBuf, fs };
+pub fn sandbox() -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lab");
+    if let Err(e) = fs::create_dir(&d) {
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists)
+    }
     check_dirs(&d).unwrap();
-    let root=d.join(format!("case-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-    fs::create_dir(&root).unwrap();local(&root).unwrap()
+    let root = d.join(format!("case-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&root).unwrap();
+    local(&root).unwrap()
 }
-pub fn collect(rs:&Roots)->(Rows,Report){
-    let mut rows=vec![];let rep=scan(rs,&Control::default(),|b,_|rows.extend(b));(rows,rep)
+
+pub fn collect(rs: &Roots) -> (Rows, Report) {
+    let mut rows = vec![];
+    let rep = scan(rs, &Control::default(), | b, _ | rows.extend(b));
+    (rows, rep)
 }
-#[test]fn s03_s04(){
-    let p=sandbox();let a=p.join("강의");let b=p.join("강의2");fs::create_dir(&a).unwrap();fs::create_dir(&b).unwrap();
-    let long=a.join("긴".repeat(150)).join("문자".repeat(65));fs::create_dir_all(&long).unwrap();
-    let f=long.join("도커 😺.txt");fs::write(&f,"네트워크").unwrap();
-    fs::write(b.join("비밀.txt"),"1").unwrap();
-    let rs=vec![(p.clone(),Role::Target),(a.clone(),Role::Protect),(b,Role::Skip)];
-    let c=Control::default();c.cancel();assert_eq!(scan(&rs,&c,|_,_|panic!()).count,0);
-    let watch=Watch::start(&rs);
-    let (rows,r)=collect(&rs);assert_eq!(r.count,1);assert_eq!(rows[0].role,Role::Protect);
+
+#[test]
+fn s03_s04() {
+    let p = sandbox();
+    let a = p.join("강의");
+    let b = p.join("강의2");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    let long = a.join("긴".repeat(150)).join("문자".repeat(65));
+    fs::create_dir_all(&long).unwrap();
+    let f = long.join("도커 😺.txt");
+    fs::write(&f, "네트워크").unwrap();
+    fs::write(b.join("비밀.txt"), "1").unwrap();
+    let rs = vec![(p.clone(), Role::Target), (a.clone(), Role::Protect), (b, Role::Skip)];
+    let c = Control::default();
+    c.cancel();
+    assert_eq!(scan(&rs, &c, | _, _ | panic!()).count, 0);
+    let watch = Watch::start(&rs);
+    let (rows, r) = collect(&rs);
+    assert_eq!(r.count, 1);
+    assert_eq!(rows[0].role, Role::Protect);
     assert!(Query::parse("ㄷㅋ modified:30d").unwrap().matches(&rows[0]));
-    assert_eq!(rows[0].plain("워크",&Control::default()),Ok(true));
-    fs::rename(&f,a.join("변경.txt")).unwrap();
-    assert!(watch.changed());assert!(rows[0].reader().is_err());
-    assert_eq!(collect(&rs).0[0].name,"변경.txt");
-    assert!(skip_attr(0x400000));assert!(skip_attr(0x400));assert!(skip_attr(0x1000));
+    assert_eq!(rows[0].plain("워크", &Control::default()), Ok(true));
+    fs::rename(&f, a.join("변경.txt")).unwrap();
+    assert!(watch.changed());
+    assert!(rows[0].reader().is_err());
+    assert_eq!(collect(&rs).0[0].name, "변경.txt");
+    assert!(skip_attr(0x400000));
+    assert!(skip_attr(0x400));
+    assert!(skip_attr(0x1000));
     assert!(local(std::path::Path::new(r"\\host\path")).is_err());
 }
+
+#[test]
+#[ignore = "10만 건은 단독 실행"]
+fn bench() {
+    use std::time::Instant;
+    use std::io::Write;
+    let start = Instant::now();
+    let rows: Rows = (0..100000).map(|i| {
+        let name = if i % 5 == 0 { "도커 네트워크" } else { "강의 노트" };
+        let ext = if i % 7 == 0 { "txt" } else { "pdf" };
+        std::sync::Arc::new(Entry::new(format!(r"C:\sample\{name} {i:05}.{ext}").into(), Meta {
+            size: i * 1024,..Default::default()
+        }, Role::Target))
+    }).collect();
+    println!("INDEXED 100000 {:.3} ms", start.elapsed().as_secs_f64() * 1e3);
+    std::io::stdout().flush().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let mut times = vec![];
+    let mut full = vec![];
+    let rows = std::sync::Arc::new(rows);
+    for _ in 0..12 {
+        for s in ["ㄷㅋ", "강", "ext:txt", "도커 네트워크", "99999", "없는자료", "size:>50MiB", "*.pdf"] {
+            let start = Instant::now();
+            let q = Query::parse(s).unwrap();
+            let page: Vec<_> = rows.iter().enumerate().filter(|(_, r)| q.matches(r)).take(50).map(|(i, _)| i).collect();
+            std::hint::black_box(page);
+            times.push(start.elapsed().as_micros());
+            let v = crate::model::View {
+                text: s.into(), col: - 1, mode: 10,..Default::default()
+            };
+            let start = Instant::now();
+            let result = crate::model::render(rows.clone(), &Report::default(), &v, &Control::default()).unwrap();
+            full.push(start.elapsed().as_micros());
+            std::hint::black_box(result);
+        }
+    }
+    for (name, t) in [("first50", &mut times), ("all", &mut full)] {
+        t.sort();
+        println!("{} {} p50={} p95={} max={} us", name, t.len(), t[47], t[91], t[95])
+    }
+}
+
+#[test]
+fn d03_attributes() {
+    use std::os::windows::{ io::AsRawHandle, fs::MetadataExt };
+    use windows_sys::Win32::System::{ IO::DeviceIoControl, Ioctl::*};
+    let root = sandbox();
+    for (name, op, flag) in [("a.txt", FSCTL_SET_COMPRESSION, 0x800), ("b.txt", FSCTL_SET_SPARSE, 0x200)] {
+        let path = root.join(name);
+        let f = fs::File::create_new(&path).unwrap();
+        let mut n = 0;
+        let compress = 1u16;
+        let (data, len) = if op == FSCTL_SET_SPARSE {
+            (std::ptr::null(), 0)
+        } else {((&compress as *const u16).cast(), 2) };
+        let ok = unsafe {
+            DeviceIoControl(f.as_raw_handle(), op, data, len, std::ptr::null_mut(), 0, &mut n, std::ptr::null_mut())
+        };
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        f.set_len(1048576).unwrap();
+        drop(f);
+        assert_ne!(fs::metadata(path).unwrap().file_attributes() & flag, 0)
+    }
+    let (rows, _) = collect(&vec![(root, Role::Target)]);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| crate::plan::eligible(r).is_err()))
+}
+
+#[test]
+fn d05_partial() {
+    use crate::model::{ render, View };
+    let root = sandbox();
+    let a = root.join("A");
+    let b = root.join("B");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    fs::write(a.join("1"), "123").unwrap();
+    fs::write(b.join("1"), "234").unwrap();
+    fs::write(a.join("2"), "hi").unwrap();
+    fs::write(b.join("3"), "hi").unwrap();
+    fs::write(a.join("4"), "unique").unwrap();
+    fs::write(b.join(".env"), "private").unwrap();
+    let v = View {
+        mode: 12, col: - 1, roots: vec![(a, Role::Target), (b, Role::Protect)],..Default::default()
+    };
+    let (rows, r) = collect(&v.roots);
+    let p = render(std::sync::Arc::new(rows), &r, &v, &Control::default()).unwrap();
+    assert_eq!(p.items.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(), ["같은 경로 · 다름", "다른 경로 · 같음", "다른 경로 · 같음",
+    "미확인"]);
+}
+
+#[test]
+fn s03_reconcile() {
+    let root = sandbox();
+    let roots = vec![(root.clone(), Role::Target)];
+    let f = root.join("변경.txt");
+    fs::write(&f, b"abcd").unwrap();
+    let watch = Watch::start(&roots);
+    let report = scan(&roots, &Control::default(), | batch, _ | {
+        if !batch.is_empty() {
+            fs::rename(&f, root.join("새 이름.txt")).unwrap()
+        }
+    });
+    assert_eq!(report.count, 1);
+    assert!(watch.changed());
+    drop(watch);
+    fs::write(root.join("앱 종료 중.txt"), "x").unwrap();
+    assert_eq!(collect(&roots).0.len(), 2);
+    let (_, report) = collect(&roots);
+    assert!(report.valid());
+    fs::rename(&root, root.with_extension("moved")).unwrap();
+    assert!(!report.valid())
+}
+
+
+#[test]
+fn d03_writer_and_replacement() {
+    use std::io::Read;
+    let root = sandbox();
+    let p = root.join("data.txt");
+    fs::write(&p, vec![1; 32768]).unwrap();
+    let (rows, _) = collect(&vec![(root, Role::Target)]);
+    let mut reader = rows[0].reader().unwrap();
+    let mut head = [0; 4096];
+    reader.read_exact(&mut head).unwrap();
+    assert!(fs::OpenOptions::new().write(true).open(&p).is_err());
+    assert!(fs::rename(&p, p.with_extension("old")).is_err());
+    drop(reader);
+    fs::write(&p, vec![2; 32768]).unwrap();
+    assert!(rows[0].reader().is_err());
+}
+

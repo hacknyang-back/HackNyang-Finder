@@ -1,10 +1,18 @@
-#![windows_subsystem="windows"]
-mod scan;
-mod query;
-mod model;
-mod ui;
-mod space;
-mod plan;
+#![windows_subsystem = "windows"]
+
 mod digest;
-fn main(){ui::run()}
-#[cfg(test)] mod check;
+mod model;
+mod plan;
+mod query;
+mod scan;
+mod space;
+mod ui;
+
+#[cfg(test)]
+mod check;
+#[cfg(test)]
+mod vault;
+
+fn main() {
+    ui::run()
+}

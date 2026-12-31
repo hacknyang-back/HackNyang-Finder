@@ -1,140 +1,267 @@
-use crate::{query::*,scan::*};
-use std::{sync::{Arc,Mutex,mpsc::{sync_channel,SyncSender,Receiver}},time::{Duration,Instant},thread,path::PathBuf,collections::HashSet};
+//! 검색 세대와 작업 취소를 관리하고 가상 목록에 표시할 결과를 만든다.
 
-pub fn unit(n:u64)->String{
-    for (x,u) in [(1<<30,"GiB"),(1<<20,"MiB"),(1024,"KiB")]{
-        if n>=x{return format!("{:.2} {u}",n as f64/x as f64)}
+use crate::{ query::*, scan::*};
+use std::{ sync::{ Arc, Mutex, mpsc::{ sync_channel, SyncSender, Receiver } }, time::{ Duration, Instant }, thread,
+path::PathBuf, collections::HashSet };
+
+pub fn unit(n: u64) -> String {
+    for (x, u) in [(1 << 30, "GiB"), (1 << 20, "MiB"), (1024, "KiB")] {
+        if n >= x { return format!("{:.2} {u}", n as f64 / x as f64) }
     }
     format!("{n} B")
 }
-pub fn date(n:i64)->String{
-    use windows_sys::Win32::{Foundation::*,Storage::FileSystem::FileTimeToLocalFileTime,System::Time::FileTimeToSystemTime};
-    let t=FILETIME{dwLowDateTime:n as _,dwHighDateTime:(n>>32)as _};
-    let mut l=FILETIME::default();let mut s=SYSTEMTIME::default();
-    unsafe{FileTimeToLocalFileTime(&t,&mut l);FileTimeToSystemTime(&l,&mut s);}
-    format!("{:04}-{:02}-{:02} {:02}:{:02}",s.wYear,s.wMonth,s.wDay,s.wHour,s.wMinute)
+
+pub fn date(n: i64) -> String {
+    use windows_sys::Win32::{ Foundation::*, Storage::FileSystem::FileTimeToLocalFileTime, System::Time::FileTimeToSystemTime };
+    let t = FILETIME {
+        dwLowDateTime: n as _, dwHighDateTime: (n >> 32) as _
+    };
+    let mut l = FILETIME::default();
+    let mut s = SYSTEMTIME::default();
+    unsafe {
+        FileTimeToLocalFileTime(&t, &mut l);
+        FileTimeToSystemTime(&l, &mut s);
+    }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute)
 }
-#[derive(Default,Clone)]
-pub struct Line{pub index:Option<usize>,pub title:String,pub size:u64,pub kind:String,pub detail:String,pub group:usize}
+
+#[derive(Default, Clone)]
+pub struct Line {
+    pub index: Option<usize>,
+    pub title: String,
+    pub size: u64,
+    pub kind: String,
+    pub detail: String,
+    pub group: usize
+}
+
 #[derive(Default)]
-pub struct Page{pub rows:Arc<Rows>,pub items:Vec<Line>,pub summary:String,pub note:String}
-impl Page{
-    pub fn file(&self,l:&Line)->Option<&Entry>{l.index.map(|i|self.rows[i].as_ref())}
-    pub fn cell(&self,n:usize,k:i32)->String{
-        let Some(l)=self.items.get(n)else{return String::new()};
-        let r=self.file(l);
-        match k{
-            0 if l.title.is_empty()=>r.map(|r|r.path.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default(),
-            0=>l.title.clone(),1=>unit(l.size),
-            2 if l.kind.is_empty()=>r.map(|r|r.role.label().into()).unwrap_or_default(),
-            2=>l.kind.clone(),3=>r.map(|r|date(r.meta.modified)).unwrap_or_default(),
-            _=>r.map(|r|show(&r.path)).unwrap_or_else(||l.detail.clone())
+pub struct Page {
+    pub order: Vec<usize>,
+    pub rows: Arc<Rows>,
+    pub items: Vec<Line>,
+    pub summary: String,
+    pub note: String
+}
+
+impl Page {
+    pub fn len(&self) -> usize {
+        self.order.len() + self.items.len()
+    }
+    pub fn line(&self, n: usize) -> Option<std::borrow::Cow<'_,
+    Line >> {
+        if let Some(&i) = self.order.get(n) {
+            Some(std::borrow::Cow::Owned(Line {
+                index: Some(i), size: self.rows[i].meta.size,..Default::default()
+            }))
+        } else {
+            self.items.get(n).map(std::borrow::Cow::Borrowed)
         }
     }
-    pub fn detail(&self,n:usize)->String{
-        let Some(l)=self.items.get(n)else{return self.note.clone()};
-        let mut s=format!("{}\r\n{}\r\n{} 바이트\r\n{}",self.cell(n,2),self.cell(n,0),l.size,l.detail);
-        if let Some(r)=self.file(l){
-            s+=&format!("\r\n할당 {} 바이트\r\n링크 {}개 · 속성 {:X}\r\n{}\r\n{}",r.meta.alloc,r.meta.links,r.meta.attrs,date(r.meta.modified),show(&r.path));
+    pub fn file(&self, l: &Line) -> Option<& Entry> {
+        l.index.map(|i| self.rows[i].as_ref())
+    }
+    pub fn cell(&self, n: usize, k: i32) -> String {
+        let Some(l) = self.line(n) else { return String::new() };
+        let r = self.file(&l);
+        match k {
+            0 if l.title.is_empty() => r.map(|r| r.path.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default(),
+            0 => l.title.clone(),
+            1 => unit(l.size),
+            2 if l.kind.is_empty() => r.map(|r| r.role.label().into()).unwrap_or_default(),
+            2 => l.kind.clone(),
+            3 => r.map(|r| date(r.meta.modified)).unwrap_or_default(),
+            _ => r.map(|r| show(&r.path)).unwrap_or_else(|| l.detail.clone())
+        }
+    }
+    pub fn detail(&self, n: usize) -> String {
+        let Some(l) = self.line(n) else { return self.note.clone() };
+        let mut s = format!("{}\r\n{}\r\n{} 바이트\r\n{}", self.cell(n, 2), self.cell(n, 0), l.size, l.detail);
+        if let Some(r) = self.file(&l) {
+            s += &format!("\r\n할당 {} 바이트\r\n링크 {}개 · 속성 {:X}\r\n{}\r\n{}", r.meta.alloc, r.meta.links, r.meta.attrs, date(r.meta.modified),
+            show(&r.path));
         }
         s
     }
 }
-#[derive(Default,Clone)]
-pub struct View{
-    pub mode:u16,pub text:String,pub col:i32,pub desc:bool,pub roots:Roots,
-    pub selected:HashSet<PathBuf>,pub keep:HashSet<PathBuf>,pub omit:HashSet<PathBuf>,
-    pub target:String,pub two:bool,pub content:String
+
+#[derive(Default, Clone)]
+pub struct View {
+    pub mode: u16,
+    pub text: String,
+    pub col: i32,
+    pub desc: bool,
+    pub roots: Roots,
+    pub selected: HashSet<PathBuf>,
+    pub keep: HashSet<PathBuf>,
+    pub omit: HashSet<PathBuf>,
+    pub destination: Option<PathBuf>,
+    pub target: String,
+    pub two: bool,
+    pub content: String
 }
-pub fn render(rows:Arc<Rows>,report:&Report,v:&View,c:&Control)->Result<Page,String>{
-    let q=Query::parse(&v.text)?;
-    let mut found=vec![];let mut issues=report.clone();let needle=fold(&v.content);
-    for (i,r) in rows.iter().enumerate(){
-        if i%2048==0&&!c.tick(0){return Err("취소".into())}
-        if !q.matches(r)||(!v.selected.is_empty()&&!v.selected.contains(&r.path)){continue}
-        if !needle.is_empty(){match r.plain(&needle,c){Ok(true)=>(),Ok(false)=>continue,Err(s)=>{issues.issue(s);continue}}}
+
+pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
+    let q = Query::parse(&v.text)?;
+    let mut found = vec![];
+    let mut issues = report.clone();
+    let needle = fold(&v.content);
+    for (i, r) in rows.iter().enumerate() {
+        if i % 2048 == 0 && !c.tick(0) { return Err("취소".into()) }
+        if !q.matches(r) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
+            continue
+        }
+        if !needle.is_empty() {
+            match r.plain(&needle, c) {
+                Ok(true) => (),
+                Ok(false) => continue,
+                Err(s) => { issues.issue(s); continue }
+            }
+        }
         found.push(i)
     }
-    let mut p=Page{rows,..Default::default()};
-    p.items=found.iter().map(|&i|Line{index:Some(i),size:p.rows[i].meta.size,..Default::default()}).collect();
-    p.summary=format!("결과 {}개",p.items.len());
-    p.note="목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
-    match v.mode{
-        11=>crate::space::capacity(&mut p,v,&found),
-        13|31=>crate::plan::build(&mut p,v,&found,report,c)?,
-        12=>crate::space::pair(&mut p,v,&found,c,!issues.issues.is_empty())?,
-        _=>()
+    let mut p = Page { rows,..Default::default() };
+    p.summary = format!("결과 {}개", found.len());
+    p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
+    match v.mode {
+        11 => crate::space::capacity(&mut p, v, &found),
+        13 | 31 | 42 => crate::plan::build(&mut p, v, &found, report, c)?,
+        12 => crate::space::pair(&mut p, v, &found, c, !issues.issues.is_empty())?,
+        _ => p.order = found
     }
-    if v.col>=0{
-        let rows=&p.rows;
-        p.items.sort_unstable_by(|a,b|{
-            let x=a.index.map(|i|&rows[i]);let y=b.index.map(|i|&rows[i]);
-            let ord=match v.col{
-                1=>a.size.cmp(&b.size),2=>a.kind.cmp(&b.kind).then_with(||x.map(|r|r.role).cmp(&y.map(|r|r.role))),
-                3=>x.map(|r|r.meta.modified).cmp(&y.map(|r|r.meta.modified)),
-                4=>x.map(|r|&r.key).cmp(&y.map(|r|&r.key)),
-                _=>a.title.cmp(&b.title).then_with(||x.map(|r|&r.name).cmp(&y.map(|r|&r.name)))
+    if v.col >= 0 {
+        let rows = &p.rows;
+        p.order.sort_unstable_by(| & a, &b | {
+            let (x, y) = (&rows[a], &rows[b]);
+            let ord = match v.col {
+                1 => x.meta.size.cmp(&y.meta.size),
+                2 => x.role.cmp(&y.role),
+                3 => x.meta.modified.cmp(&y.meta.modified),
+                4 => x.key.cmp(&y.key),
+                _ => x.name.cmp(&y.name)
             };
-            if v.desc{ord.reverse()}else{ord}
+            if v.desc { ord.reverse() } else { ord }
+        });
+        p.items.sort_unstable_by(| a, b | {
+            let x = a.index.map(|i| & rows[i]);
+            let y = b.index.map(|i| & rows[i]);
+            let ord = match v.col {
+                1 => a.size.cmp(&b.size),
+                2 => a.kind.cmp(&b.kind).then_with(|| x.map(|r| r.role).cmp(&y.map(|r| r.role))),
+                3 => x.map(|r| r.meta.modified).cmp(&y.map(|r| r.meta.modified)),
+                4 => x.map(|r| & r.key).cmp(&y.map(|r| & r.key)),
+                _ => a.title.cmp(&b.title).then_with(|| x.map(|r| & r.name).cmp(&y.map(|r| & r.name)))
+            };
+            if v.desc { ord.reverse() } else { ord }
         })
     }
-    if !issues.issues.is_empty(){let s=issues.summary();p.summary+=&format!(" · 일부 결과  {s}");p.note+=&format!("\r\n\r\n누락 및 제외\r\n{s}");}
+    if !issues.issues.is_empty() {
+        let s = issues.summary();
+        p.summary += &format!(" · 일부 결과  {s}");
+        p.note += &format!("\r\n\r\n누락 및 제외\r\n{s}");
+    }
     Ok(p)
 }
-pub enum Event{Progress(usize,String),Ready(Arc<Rows>,Report,bool),Page(Result<Arc<Page>,String>),Changed}
-pub type Packet=(u64,Event);
-pub struct Jobs{
-    pub tx:SyncSender<Packet>,pub rx:Receiver<Packet>,pub id:u64,pub view_id:u64,
-    pub scan:Control,pub filter:Control,pub rows:Arc<Rows>,pub report:Report,pub done:bool,
-    gate:Arc<Mutex<()>>,workers:Vec<thread::JoinHandle<()>>
+
+pub enum Event {
+    Progress(usize, String), Ready(Arc<Rows>, Report, bool), Page(Result<Arc<Page>, String>), Changed
 }
-impl Default for Jobs{
-    fn default()->Self{
-        let (tx,rx)=sync_channel(6);
-        Self{tx,rx,id:0,view_id:0,scan:Control::default(),filter:Control::default(),rows:Arc::default(),report:Report::default(),done:false,gate:Arc::default(),workers:vec![]}
+
+pub type Packet = (u64, Event);
+pub struct Jobs {
+    pub tx: SyncSender<Packet>,
+    pub rx: Receiver<Packet>,
+    pub id: u64,
+    pub view_id: u64,
+    pub scan: Control,
+    pub filter: Control,
+    pub rows: Arc<Rows>,
+    pub report: Report,
+    pub done: bool,
+    gate: Arc<Mutex<()>>, workers: Vec<thread::JoinHandle<()>>
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        let (tx, rx) = sync_channel(6);
+        Self {
+            tx, rx, id: 0, view_id: 0, scan: Control::default(), filter: Control::default(), rows: Arc::default(), report: Report::default(),
+            done: false, gate: Arc::default(), workers: vec![]
+        }
     }
 }
-impl Jobs{
-    pub fn stop(&mut self){self.scan.cancel();self.filter.cancel();self.id+=1;self.view_id+=1;self.done=false;}
-    pub fn close(&mut self){
+
+impl Jobs {
+    pub fn reap(&mut self) {
+        self.workers.retain(|w| !w.is_finished());
+    }
+    pub fn stop(&mut self) {
+        self.scan.cancel();
+        self.filter.cancel();
+        for w in & self.workers {
+            w.thread().unpark()
+        }
+        self.id += 1;
+        self.view_id += 1;
+        self.done = false;
+    }
+    pub fn close(&mut self) {
         self.stop();
-        let (_,empty)=sync_channel(1);self.rx=empty;
-        for w in self.workers.drain(..){let _=w.join();}
+        let (_, empty) = sync_channel(1);
+        self.rx = empty;
+        for w in self.workers.drain(..) { let _ = w.join(); }
     }
-    pub fn start(&mut self,roots:Roots){
-        self.stop();self.rows=Arc::default();self.report=Report::default();
-        self.scan=Control{quiet:self.scan.quiet.clone(),..Default::default()};
-        let (c,id,tx)=(self.scan.clone(),self.id,self.tx.clone());
-        self.workers.retain(|w|!w.is_finished());
-        self.workers.push(thread::spawn(move||{
-            let watch=Watch::start(&roots);let mut rows=vec![];let mut last=Instant::now();
-            let mut report=scan(&roots,&c,|batch,r|{
+    pub fn start(&mut self, roots: Roots) {
+        self.stop();
+        self.rows = Arc::default();
+        self.report = Report::default();
+        self.scan = Control {
+            quiet: self.scan.quiet.clone(),..Default::default()
+        };
+        let (c, id, tx) = (self.scan.clone(), self.id, self.tx.clone());
+        self.workers.retain(|w| !w.is_finished());
+        self.workers.push(thread::spawn(move || {
+            let roots = resolved(&roots);
+            let watch = Watch::start(&roots);
+            let mut rows = vec![];
+            let mut last = Instant::now();
+            let mut report = scan(&roots, &c, | batch, r | {
                 rows.extend(batch);
-                if r.count==1||last.elapsed().as_millis()>300{
-                    let _=tx.try_send((id,Event::Progress(r.count,r.summary())));
-                    let _=tx.try_send((id,Event::Ready(Arc::new(rows.clone()),r.clone(),false)));
-                    last=Instant::now()
+                if r.count == 1 || last.elapsed().as_millis() > 300 {
+                    let _ = tx.try_send((id, Event::Progress(r.count, r.summary())));
+                    let _ = tx.try_send((id, Event::Ready(Arc::new(rows.clone()), r.clone(), false)));
+                    last = Instant::now()
                 }
             });
-            if !c.tick(0){return}
-            if watch.failed(){report.issue("감시 실패·수동 재검사")}
-            if tx.send((id,Event::Ready(Arc::new(rows),report.clone(),true))).is_err(){return}
-            while c.tick(0){
-                thread::sleep(Duration::from_millis(450));
-                if watch.changed()||!report.valid(){let _=tx.send((id,Event::Changed));break}
+            if !c.tick(0) { return }
+            if watch.failed() { report.issue("감시 실패·수동 재검사") }
+            if tx.send((id, Event::Ready(Arc::new(rows), report.clone(), true))).is_err() {
+                return
+            }
+            while !roots.is_empty() && !c.stop.load(std::sync::atomic::Ordering::Relaxed) {
+                thread::park_timeout(Duration::from_millis(450));
+                if c.stop.load(std::sync::atomic::Ordering::Relaxed) { break }
+                let reconnected = roots.iter().any(| (p, r) | *r != Role::Skip && !report.ids.iter().any(| (d, _) | p == d) && crate::scan::available(p));
+                if watch.changed() || !report.valid() || reconnected { let _ = tx.send((id, Event::Changed)); break }
             }
         }));
     }
-    pub fn refresh(&mut self,v:View){
-        self.filter.cancel();self.view_id+=1;
-        self.filter=Control{quiet:self.scan.quiet.clone(),pause:self.scan.pause.clone(),..Default::default()};
-        let (c,tx,id,rows,report,gate)=(self.filter.clone(),self.tx.clone(),self.view_id,self.rows.clone(),self.report.clone(),self.gate.clone());
-        self.workers.retain(|w|!w.is_finished());
-        self.workers.push(thread::spawn(move||{
-            let Ok(_guard)=gate.lock()else{return};
-            if !c.tick(0){return}
-            let p=render(rows,&report,&v,&c);
-            if c.tick(0){let _=tx.send((id,Event::Page(p.map(Arc::new))));}
+    pub fn refresh(&mut self, v: View) {
+        self.filter.cancel();
+        self.view_id += 1;
+        self.filter = Control {
+            quiet: self.scan.quiet.clone(), pause: self.scan.pause.clone(),..Default::default()
+        };
+        let (c, tx, id, rows, report, gate) = (self.filter.clone(), self.tx.clone(), self.view_id, self.rows.clone(), self.report.clone(),
+        self.gate.clone());
+        self.workers.retain(|w| !w.is_finished());
+        self.workers.push(thread::spawn(move || {
+            let Ok(_guard) = gate.lock() else { return };
+            if !c.tick(0) { return }
+            let p = render(rows, &report, &v, &c);
+            if c.tick(0) {
+                let _ = tx.send((id, Event::Page(p.map(Arc::new))));
+            }
         }));
     }
 }

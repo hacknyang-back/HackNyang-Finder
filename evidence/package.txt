@@ -1,0 +1,34 @@
+창 표시 ms 409.57
+입력 가능 ms 443.48
+빈 창 {'working': 15822848, 'private': 2281472, 'handles': 179, 'cpu_ms': 140.625, 'read': 60, 'write': 0, 'other': 5742, 'private_ws': 1581056, 'threads': 4, 'children': 0}
+유휴 CPU 코어 1개 기준 % 0.0
+첫 결과 / 검사 완료 ms 10.45 17.83
+완료 · 5개 발견 · 0 B 읽음 · 결과 5개 5
+완료 · 8개 발견 · 0 B 읽음 · 결과 8개 8
+완료 · 8개 발견 · 0 B 읽음 · 결과 2개 2
+완료 · 8개 발견 · 0 B 읽음 · 결과 8개 8
+완료 · 8개 발견 · 0 B 읽음 · 논리 152892 B · 할당 155672 B · 공용 32768 B 포함 11
+독립 목록 152892 155672
+완료 · 8개 발견 · 240.01 KiB 읽음 · A에만 있음 2 · B에만 있음 1 · 같은 경로 · 다름 1 · 다른 경로 · 같음 3 7
+완료 · 8개 발견 · 280.01 KiB 읽음 · 1그룹 · 3파일 · 최대 사본 2 · 미확인 0 · 일치본 미발견 4 · 후보 2개 8
+완료 · 8개 발견 · 280.01 KiB 읽음 · 선택 2개 · 할당 81920 B · 즉시 확보 0 B · 후보 부족 0 B 2
+완료 · 8개 발견 · 280.01 KiB 읽음 · 선택 1개 · 할당 40960 B · 즉시 확보 0 B · 후보 부족 0 B 1
+완료 · 8개 발견 · 280.01 KiB 읽음 · 선택 2개 · 할당 81920 B · 즉시 확보 0 B · 후보 부족 0 B 2
+완료 · 8개 발견 · 280.01 KiB 읽음 · 선택 0개 · 할당 0 B · 즉시 확보 0 B · 후보 부족 0 B 0
+완료 · 8개 발견 · 280.01 KiB 읽음 · 선택 2개 · 할당 81920 B · 즉시 확보 0 B · 후보 부족 0 B 2
+완료 · 8개 발견 · 0 B 읽음 · 결과 8개 8
+완료 · 8개 발견 · 0 B 읽음 · 결과 8개 8
+중복 검사 중 {'working': 16760832, 'private': 2625536, 'handles': 185, 'cpu_ms': 750.0, 'read': 3039348, 'write': 0, 'other': 185918, 'private_ws': 1961984, 'threads': 6, 'children': 0}
+취소 피드백 ms 4.35
+취소 후 {'working': 16556032, 'private': 2494464, 'handles': 179, 'cpu_ms': 765.625, 'read': 3301492, 'write': 0, 'other': 185918, 'private_ws': 1757184, 'threads': 4, 'children': 0}
+반복 1 {'working': 16560128, 'private': 2334720, 'handles': 179, 'cpu_ms': 828.125, 'read': 11935868, 'write': 0, 'other': 218952, 'private_ws': 1761280, 'threads': 4, 'children': 0}
+반복 10 {'working': 16637952, 'private': 2416640, 'handles': 179, 'cpu_ms': 1453.125, 'read': 89645252, 'write': 0, 'other': 516258, 'private_ws': 1839104, 'threads': 4, 'children': 0}
+반복 15 {'working': 16699392, 'private': 2478080, 'handles': 179, 'cpu_ms': 1796.875, 'read': 132817132, 'write': 0, 'other': 681428, 'private_ws': 1892352, 'threads': 4, 'children': 0}
+정션 루프 제외 완료 · 70개 발견 · 0 B 읽음 · 결과 70개 · 일부 결과  링크·온라인 전용 1
+평문 검색 완료 · 66개 발견 · 4.08 MiB 읽음 · 결과 2개 · 일부 결과  평문 제외 2
+감시 반영 완료 · 67개 발견 · 0 B 읽음 · 결과 67개
+종료 0
+0df5c593bb2139bad1c0fc410c9ea0c3dcc569c540cec46e35483e8056381f1d  HackNyangFinder.exe
+a971b220cbe63c4a00fd43eb628b84decbad1c90b4ff6e81306bdca820d3ce8d  HackNyangFinder-0.1.0-preview.1-windows-x64.zip
+24adcd5d7b0438a12623ca660de3204139f973343fedabe22a8e1ff0da7ba873  A/HackNyangFinder.exe
+ 577536 334905
