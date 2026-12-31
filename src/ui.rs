@@ -28,8 +28,14 @@ thread_local! {
 }
 
 const WAKE: u32 = WM_APP + 3;
-fn post(cmd: u16, arg: i32) {
-    QUEUE.with_borrow_mut(|q| q.push((cmd, arg)))
+fn post(h: HWND, cmd: u16, arg: i32) {
+    QUEUE.with_borrow_mut(|q| {
+        // 다른 스레드의 SendMessage로 들어온 명령도 GetMessage를 깨워야 한다.
+        if q.is_empty() {
+            unsafe { PostMessageW(h, WAKE, 0, 0) };
+        }
+        q.push((cmd, arg));
+    })
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -42,17 +48,16 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 min.y = 674 * dpi / 96;
             }
             WM_DESTROY => PostQuitMessage(0),
-            WM_SIZE => post(90, 0),
+            WM_SIZE => post(h, 90, 0),
             WM_DPICHANGED => {
                 let r = &*(l as *const RECT);
                 MoveWindow(h, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
-                post(91, 0)
+                post(h, 91, 0)
             }
             WM_COMMAND => {
                 let id = w as u16;
                 if w >> 16 == 0 || matches!(id, 1 | 36) && (w >> 16) == EN_CHANGE as usize {
-                    post(id, 0);
-                    PostMessageW(h, WM_APP + 3, 0, 0);
+                    post(h, id, 0);
                 }
             }
             WM_DROPFILES => {
@@ -60,7 +65,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 let mut b = vec![0; 32768];
                 if DragQueryFileW(drop, 0, b.as_mut_ptr(), 32768) > 0 {
                     SetWindowTextW(GetDlgItem(h, 2), b.as_ptr());
-                    post(92, 0)
+                    post(h, 92, 0)
                 }
                 DragFinish(drop)
             }
@@ -80,8 +85,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                                 *i.pszText.add(n) = 0
                             }
                         }
-                        LVN_COLUMNCLICK => post(93, (*(l as *const NMLISTVIEW)).iSubItem),
-                        LVN_ITEMCHANGED | LVN_ODSTATECHANGED => post(94, 0),
+                        LVN_COLUMNCLICK => post(h, 93, (*(l as *const NMLISTVIEW)).iSubItem),
+                        LVN_ITEMCHANGED | LVN_ODSTATECHANGED => post(h, 94, 0),
                         _ => (),
                     }
                 }
@@ -194,7 +199,7 @@ unsafe extern "system" fn on_edit(
 ) -> isize {
     let result = unsafe { DefSubclassProc(h, m, w, l) };
     if matches!(m, WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION) {
-        post(1, 0);
+        post(unsafe { GetParent(h) }, 1, 0);
     }
     result
 }
@@ -343,7 +348,9 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         GetClientRect(h, &mut r);
         let scale = |v: i32| v * dpi / 96;
         let w = r.right * 96 / dpi;
-        let b = r.bottom * 96 / dpi;
+        // 좁은 창은 제목 아래에 도구 단추를 한 줄로 배치한다.
+        let header = if w < 1160 { 42 } else { 0 };
+        let b = r.bottom * 96 / dpi - header;
         if renew {
             viewer::close();
             let old = *fonts;
@@ -383,20 +390,30 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                 }
             }
         }
-        let pos = |id, x, y, dx: i32, dy: i32| {
+        let place = |id, x, y, dx: i32, dy: i32| {
             let a = ctl(h, id);
             if !a.is_null() {
                 ShowWindow(a, if dx > 0 { SW_SHOWNA } else { SW_HIDE });
                 MoveWindow(a, scale(x), scale(y), scale(dx.max(1)), scale(dy.max(1)), 1);
             }
         };
-        pos(6, 16, 10, w - 766, 38);
-        pos(60, w - 748, 8, 104, 34);
-        pos(61, w - 640, 8, 104, 34);
-        pos(62, w - 532, 8, 124, 34);
-        pos(44, w - 404, 8, 118, 34);
-        pos(45, w - 282, 8, 138, 34);
-        pos(14, w - 136, 8, 120, 34);
+        let pos = |id, x, y, dx, dy| place(id, x, y + header, dx, dy);
+        if header > 0 {
+            place(6, 16, 8, w - 32, 38);
+            for (i, id) in [60, 61, 62, 44, 45, 14].into_iter().enumerate() {
+                let x = |n| 16 + n * (w - 28) / 6;
+                let col = i as i32;
+                pos(id, x(col), 8, x(col + 1) - x(col) - 4, 34);
+            }
+        } else {
+            pos(6, 16, 10, w - 766, 38);
+            pos(60, w - 748, 8, 104, 34);
+            pos(61, w - 640, 8, 104, 34);
+            pos(62, w - 532, 8, 124, 34);
+            pos(44, w - 404, 8, 118, 34);
+            pos(45, w - 282, 8, 138, 34);
+            pos(14, w - 136, 8, 120, 34);
+        }
         for (i, id) in [27, 28].into_iter().enumerate() {
             let y = 54 + i as i32 * 41;
             pos(id, 16, y + 4, 112, 30);
@@ -1074,9 +1091,24 @@ pub fn run() {
         layout(h, false, &mut app.fonts, true);
         ShowWindow(h, SW_SHOW);
         UpdateWindow(h);
-        SetTimer(h, 1, 32, None);
+        let mut ticking = false;
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        loop {
+            if IsWindow(h) != 0 {
+                app.pump();
+                // 입력 대기와 진행량 표시 외에는 작업 스레드가 결과 도착을 알린다.
+                let needed = app.due.is_some()
+                    || (app.busy && app.j.done && !app.j.scan.pause.load(Ordering::Relaxed));
+                if needed && !ticking {
+                    ticking = SetTimer(h, 1, 32, None) != 0;
+                } else if !needed && ticking {
+                    KillTimer(h, 1);
+                    ticking = false;
+                }
+            }
+            if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
+                break;
+            }
             if viewer::belongs(msg.hwnd) {
                 if msg.message == WM_KEYDOWN && msg.wParam == 27 {
                     viewer::close();
@@ -1109,9 +1141,6 @@ pub fn run() {
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-            if IsWindow(h) != 0 {
-                app.pump()
-            }
         }
         crate::music::stop();
         app.j.close();
@@ -1130,8 +1159,8 @@ fn p03_dpi_layout() {
             dwICC: ICC_LISTVIEW_CLASSES,
         });
         let mut fonts = [null_mut(); 2];
-        for dpi in [96, 120, 144, 192] {
-            for logical in [870, 1061, 1121, 1224] {
+        for dpi in [96, 120, 144, 192, 240] {
+            for logical in [870, 873, 1061, 1120, 1121, 1159, 1160, 1224] {
                 let width = logical * dpi / 96;
                 let height = 730 * dpi / 96;
                 let h = CreateWindowExW(
@@ -1152,6 +1181,35 @@ fn p03_dpi_layout() {
                 controls(h);
                 for big in [false, true] {
                     layout_at(h, big, &mut fonts, true, dpi);
+                    // 컨트롤끼리 겹치지 않아도 제목이 줄바꿈되어 잘릴 수 있다.
+                    let title = ctl(h, 6);
+                    let mut area = RECT::default();
+                    GetClientRect(title, &mut area);
+                    let dc = GetDC(title);
+                    let old = SelectObject(dc, fonts[1]);
+                    for mode in [10, 11, 12, 13, 31, 42, 48, 49, 50, 53, 60, 61] {
+                        let text = wide(format!("검색냥   /   {}", get(h, mode).to_string_lossy()));
+                        let mut size = SIZE::default();
+                        assert_ne!(
+                            GetTextExtentPoint32W(
+                                dc,
+                                text.as_ptr(),
+                                text.len() as i32 - 1,
+                                &mut size
+                            ),
+                            0
+                        );
+                        assert!(
+                            size.cx <= area.right && size.cy <= area.bottom,
+                            "mode {mode} @ {dpi} width {logical}: {}x{} > {}x{}",
+                            size.cx,
+                            size.cy,
+                            area.right,
+                            area.bottom
+                        );
+                    }
+                    SelectObject(dc, old);
+                    ReleaseDC(title, dc);
                     let mut rects = vec![];
                     for id in 1..=62 {
                         let a = ctl(h, id);

@@ -356,6 +356,7 @@ impl Jobs {
                 });
                 if watch.changed() || !report.valid() || reconnected {
                     let _ = tx.send((id, Event::Changed));
+                    wake(window);
                     break;
                 }
             }
