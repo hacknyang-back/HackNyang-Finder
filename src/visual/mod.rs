@@ -65,7 +65,8 @@ struct Comparison {
 }
 fn compare(a: Frame, b: Frame, video: bool, c: &Control) -> Result<Comparison, String> {
     let resized = (a.w, a.h) != (b.w, b.h);
-    let (w, h) = if a.p.len() >= b.p.len() {
+    // 픽셀 수가 같으면 더 넓은 쪽을 써서 파일명 순서와 무관하게 같은 격자를 쓴다.
+    let (w, h) = if (a.p.len(), a.w) >= (b.p.len(), b.w) {
         (a.w, a.h)
     } else {
         (b.w, b.h)
@@ -101,7 +102,9 @@ fn compare(a: Frame, b: Frame, video: bool, c: &Control) -> Result<Comparison, S
         }
     }
     let exact = !resized && changed == 0;
-    let aspect = (a.w * b.h).abs_diff(a.h * b.w) * 100 <= a.w * b.h;
+    // 두 가로세로비 중 큰 값을 기준으로 1%까지 허용한다.
+    let (left, right) = (a.w * b.h, a.h * b.w);
+    let aspect = left.abs_diff(right) * 100 <= left.max(right);
     let mean = sum as f64 / (w * h) as f64;
     // 그림은 한 점만 달라도 동일 판정을 하지 않는다. 국소적인 변화는 재압축 후보에서도 제외한다.
     let close = aspect
@@ -303,6 +306,48 @@ mod tests {
             assert_eq!(r.pair.heat.p[9999] >> 16, 255);
         }
     }
+    #[test]
+    fn resize_order() {
+        let frame = |w, h| Frame {
+            w,
+            h,
+            p: vec![0xff001122; w * h],
+        };
+        for (width, expected) in [(98, false), (99, true), (101, true)] {
+            for (a, b) in [(width, 100), (100, width)] {
+                let r = compare(frame(a, 100), frame(b, 100), false, &Control::default()).unwrap();
+                assert!(r.resized && !r.exact);
+                assert_eq!(r.close, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn equal_area_grid_order() {
+        let grid = |swap| {
+            let (w, h) = (202, 201);
+            let a = Frame {
+                w,
+                h,
+                p: vec![0; w * h],
+            };
+            let mut b = Frame {
+                w: h,
+                h: w,
+                p: vec![0; w * h],
+            };
+            b.p[0] = 255;
+            let (a, b) = if swap { (b, a) } else { (a, b) };
+            let heat = compare(a, b, false, &Control::default()).unwrap().pair.heat;
+            (
+                heat.w,
+                heat.h,
+                heat.p.iter().filter(|&&p| p >> 16 == 255).count(),
+            )
+        };
+        assert_eq!(grid(false), grid(true));
+    }
+
     #[test]
     fn sequence() {
         assert!(movie_label(&[true, false, false], false, 0).contains("도입부"));
