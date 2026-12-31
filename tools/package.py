@@ -4,7 +4,7 @@ import hashlib,subprocess,tempfile,zipfile,shutil,sys
 p=Path
 import tomllib
 version=tomllib.loads(p('Cargo.toml').read_text())['package']['version']
-out=p('dist/B2') if version=='0.1.0-preview.2' else p('dist')
+out=p('dist/B2') if version=='0.1.0-preview.2' else p('dist/C2') if version=='0.2.0-preview.2' else p('dist')
 out.mkdir(parents=True,exist_ok=True)
 exe='HackNyangFinder.exe'
 archive=f'HackNyangFinder-{version}-windows-x64.zip'

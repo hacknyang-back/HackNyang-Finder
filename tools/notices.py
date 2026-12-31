@@ -5,7 +5,7 @@ def cargo(*args):
     return subprocess.check_output(['cargo',*args,'--offline','--locked'],encoding='utf8')
 data=json.loads(cargo('metadata','--format-version=1','--filter-platform=x86_64-pc-windows-msvc'))
 used=set(cargo('tree','--prefix','none','--format','{p}','--target','x86_64-pc-windows-msvc').splitlines())
-notes=["""검색냥 HackNyang Finder 0.2.0-preview.1
+notes=["""검색냥 HackNyang Finder 0.2.0-preview.2
 자체 코드에 Apache-2.0을 적용합니다. LICENSE를 참고하세요.
 본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
 HWP 레코드 해석 코드는 이 프로젝트에서 작성했습니다. 복합 파일 읽기는 아래 cfb를 사용합니다.

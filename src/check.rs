@@ -1,21 +1,28 @@
 //! 고유한 로컬 시험 폴더에서만 실행하는 인수 시험.
 
-use crate::{ scan::*, query::Query };
-use std::{ path::PathBuf, fs };
+use crate::{query::Query, scan::*};
+use std::{fs, path::PathBuf};
 pub fn sandbox() -> PathBuf {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lab");
     if let Err(e) = fs::create_dir(&d) {
         assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists)
     }
     check_dirs(&d).unwrap();
-    let root = d.join(format!("case-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let root = d.join(format!(
+        "case-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
     fs::create_dir(&root).unwrap();
     local(&root).unwrap()
 }
 
 pub fn collect(rs: &Roots) -> (Rows, Report) {
     let mut rows = vec![];
-    let rep = scan(rs, &Control::default(), | b, _ | rows.extend(b));
+    let rep = scan(rs, &Control::default(), |b, _| rows.extend(b));
     (rows, rep)
 }
 
@@ -31,10 +38,14 @@ fn s03_s04() {
     let f = long.join("도커 😺.txt");
     fs::write(&f, "네트워크").unwrap();
     fs::write(b.join("비밀.txt"), "1").unwrap();
-    let rs = vec![(p.clone(), Role::Target), (a.clone(), Role::Protect), (b, Role::Skip)];
+    let rs = vec![
+        (p.clone(), Role::Target),
+        (a.clone(), Role::Protect),
+        (b, Role::Skip),
+    ];
     let c = Control::default();
     c.cancel();
-    assert_eq!(scan(&rs, &c, | _, _ | panic!()).count, 0);
+    assert_eq!(scan(&rs, &c, |_, _| panic!()).count, 0);
     let watch = Watch::start(&rs);
     let (rows, r) = collect(&rs);
     assert_eq!(r.count, 1);
@@ -54,59 +65,114 @@ fn s03_s04() {
 #[test]
 #[ignore = "10만 건은 단독 실행"]
 fn bench() {
-    use std::time::Instant;
     use std::io::Write;
+    use std::time::Instant;
     let start = Instant::now();
-    let rows: Rows = (0..100000).map(|i| {
-        let name = if i % 5 == 0 { "도커 네트워크" } else { "강의 노트" };
-        let ext = if i % 7 == 0 { "txt" } else { "pdf" };
-        std::sync::Arc::new(Entry::new(format!(r"C:\sample\{name} {i:05}.{ext}").into(), Meta {
-            size: i * 1024,..Default::default()
-        }, Role::Target))
-    }).collect();
-    println!("INDEXED 100000 {:.3} ms", start.elapsed().as_secs_f64() * 1e3);
+    let rows: Rows = (0..100000)
+        .map(|i| {
+            let name = if i % 5 == 0 {
+                "도커 네트워크"
+            } else {
+                "강의 노트"
+            };
+            let ext = if i % 7 == 0 { "txt" } else { "pdf" };
+            std::sync::Arc::new(Entry::new(
+                format!(r"C:\sample\{name} {i:05}.{ext}").into(),
+                Meta {
+                    size: i * 1024,
+                    ..Default::default()
+                },
+                Role::Target,
+            ))
+        })
+        .collect();
+    println!(
+        "INDEXED 100000 {:.3} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
     std::io::stdout().flush().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(400));
     let mut times = vec![];
     let mut full = vec![];
     let rows = std::sync::Arc::new(rows);
     for _ in 0..12 {
-        for s in ["ㄷㅋ", "강", "ext:txt", "도커 네트워크", "99999", "없는자료", "size:>50MiB", "*.pdf"] {
+        for s in [
+            "ㄷㅋ",
+            "강",
+            "ext:txt",
+            "도커 네트워크",
+            "99999",
+            "없는자료",
+            "size:>50MiB",
+            "*.pdf",
+        ] {
             let start = Instant::now();
             let q = Query::parse(s).unwrap();
-            let page: Vec<_> = rows.iter().enumerate().filter(|(_, r)| q.matches(r)).take(50).map(|(i, _)| i).collect();
+            let page: Vec<_> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| q.matches(r))
+                .take(50)
+                .map(|(i, _)| i)
+                .collect();
             std::hint::black_box(page);
             times.push(start.elapsed().as_micros());
             let v = crate::model::View {
-                text: s.into(), col: - 1, mode: 10,..Default::default()
+                text: s.into(),
+                col: -1,
+                mode: 10,
+                ..Default::default()
             };
             let start = Instant::now();
-            let result = crate::model::render(rows.clone(), &Report::default(), &v, &Control::default()).unwrap();
+            let result =
+                crate::model::render(rows.clone(), &Report::default(), &v, &Control::default())
+                    .unwrap();
             full.push(start.elapsed().as_micros());
             std::hint::black_box(result);
         }
     }
     for (name, t) in [("first50", &mut times), ("all", &mut full)] {
         t.sort();
-        println!("{} {} p50={} p95={} max={} us", name, t.len(), t[47], t[91], t[95])
+        println!(
+            "{} {} p50={} p95={} max={} us",
+            name,
+            t.len(),
+            t[47],
+            t[91],
+            t[95]
+        )
     }
 }
 
 #[test]
 fn d03_attributes() {
-    use std::os::windows::{ io::AsRawHandle, fs::MetadataExt };
-    use windows_sys::Win32::System::{ IO::DeviceIoControl, Ioctl::*};
+    use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::*};
     let root = sandbox();
-    for (name, op, flag) in [("a.txt", FSCTL_SET_COMPRESSION, 0x800), ("b.txt", FSCTL_SET_SPARSE, 0x200)] {
+    for (name, op, flag) in [
+        ("a.txt", FSCTL_SET_COMPRESSION, 0x800),
+        ("b.txt", FSCTL_SET_SPARSE, 0x200),
+    ] {
         let path = root.join(name);
         let f = fs::File::create_new(&path).unwrap();
         let mut n = 0;
         let compress = 1u16;
         let (data, len) = if op == FSCTL_SET_SPARSE {
             (std::ptr::null(), 0)
-        } else {((&compress as *const u16).cast(), 2) };
+        } else {
+            ((&compress as *const u16).cast(), 2)
+        };
         let ok = unsafe {
-            DeviceIoControl(f.as_raw_handle(), op, data, len, std::ptr::null_mut(), 0, &mut n, std::ptr::null_mut())
+            DeviceIoControl(
+                f.as_raw_handle(),
+                op,
+                data,
+                len,
+                std::ptr::null_mut(),
+                0,
+                &mut n,
+                std::ptr::null_mut(),
+            )
         };
         assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
         f.set_len(1048576).unwrap();
@@ -120,7 +186,7 @@ fn d03_attributes() {
 
 #[test]
 fn d05_partial() {
-    use crate::model::{ render, View };
+    use crate::model::{View, render};
     let root = sandbox();
     let a = root.join("A");
     let b = root.join("B");
@@ -133,12 +199,22 @@ fn d05_partial() {
     fs::write(a.join("4"), "unique").unwrap();
     fs::write(b.join(".env"), "private").unwrap();
     let v = View {
-        mode: 12, col: - 1, roots: vec![(a, Role::Target), (b, Role::Protect)],..Default::default()
+        mode: 12,
+        col: -1,
+        roots: vec![(a, Role::Target), (b, Role::Protect)],
+        ..Default::default()
     };
     let (rows, r) = collect(&v.roots);
     let p = render(std::sync::Arc::new(rows), &r, &v, &Control::default()).unwrap();
-    assert_eq!(p.items.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(), ["같은 경로 · 다름", "다른 경로 · 같음", "다른 경로 · 같음",
-    "미확인"]);
+    assert_eq!(
+        p.items.iter().map(|l| l.kind.as_str()).collect::<Vec<_>>(),
+        [
+            "같은 경로 · 다름",
+            "다른 경로 · 같음",
+            "다른 경로 · 같음",
+            "미확인"
+        ]
+    );
 }
 
 #[test]
@@ -148,7 +224,7 @@ fn s03_reconcile() {
     let f = root.join("변경.txt");
     fs::write(&f, b"abcd").unwrap();
     let watch = Watch::start(&roots);
-    let report = scan(&roots, &Control::default(), | batch, _ | {
+    let report = scan(&roots, &Control::default(), |batch, _| {
         if !batch.is_empty() {
             fs::rename(&f, root.join("새 이름.txt")).unwrap()
         }
@@ -163,7 +239,6 @@ fn s03_reconcile() {
     fs::rename(&root, root.with_extension("moved")).unwrap();
     assert!(!report.valid())
 }
-
 
 #[test]
 fn d03_writer_and_replacement() {
@@ -184,21 +259,22 @@ fn d03_writer_and_replacement() {
 
 #[test]
 fn s03_delete_resync() {
-    let root=sandbox();
-    let roots=vec![(root.clone(),Role::Target)];
-    let path=root.join("임시.txt");
-    fs::write(&path,"삭제 시험").unwrap();
-    let mut previous=None;
-    scan(&roots,&Control::default(),|batch,_|{
-        if let Some(r)=batch.first(){
-            previous=Some(r.clone());
+    let root = sandbox();
+    let roots = vec![(root.clone(), Role::Target)];
+    let path = root.join("임시.txt");
+    fs::write(&path, "삭제 시험").unwrap();
+    let mut previous = None;
+    scan(&roots, &Control::default(), |batch, _| {
+        if let Some(r) = batch.first() {
+            previous = Some(r.clone());
             fs::remove_file(&path).unwrap();
         }
     });
     assert!(previous.unwrap().reader().is_err());
     // 알림을 저장하지 않고 새 스냅샷으로 재구성한다.
     assert!(collect(&roots).0.is_empty());
-    for i in 0..30 {fs::write(root.join(format!("{i}.txt")),"y").unwrap();}
-    assert_eq!(collect(&roots).0.len(),30);
+    for i in 0..30 {
+        fs::write(root.join(format!("{i}.txt")), "y").unwrap();
+    }
+    assert_eq!(collect(&roots).0.len(), 30);
 }
-

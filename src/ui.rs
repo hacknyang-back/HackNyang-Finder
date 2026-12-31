@@ -1,16 +1,31 @@
 //! Win32 메시지 루프. 창 콜백과 작업 결과 처리를 분리한다.
 
-use crate::{ scan::*, model::*};
-use std::{ cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::{ null, null_mut },
-sync::{ Arc, atomic::Ordering }, time::Instant };
-use windows_sys::{ core::w, Win32::{ Foundation::*, Graphics::Gdi::*, System::{ Com::*, LibraryLoader::*, Memory::*,
-DataExchange::*}, UI::{ Controls::*, WindowsAndMessaging::*, Shell::*, Input::KeyboardAndMouse::*, HiDpi::*} } };
+use crate::{model::*, scan::*};
+use std::{
+    cell::RefCell,
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    sync::{Arc, atomic::Ordering},
+    time::Instant,
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::{Com::*, DataExchange::*, LibraryLoader::*, Memory::*},
+        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
 
 thread_local! {
     static PAGE: RefCell<Arc<Page>> = RefCell::default();
     static QUEUE: RefCell<Vec<(u16, i32)>> = const { RefCell::new(vec![]) };
 }
 
+const WAKE: u32 = WM_APP + 3;
 fn post(cmd: u16, arg: i32) {
     QUEUE.with_borrow_mut(|q| q.push((cmd, arg)))
 }
@@ -23,20 +38,21 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 let dpi = GetDpiForWindow(h) as i32;
                 min.x = 886 * dpi / 96;
                 min.y = 674 * dpi / 96;
-            },
+            }
             WM_DESTROY => PostQuitMessage(0),
             WM_SIZE => post(90, 0),
             WM_DPICHANGED => {
-                let r = &* (l as *const RECT);
+                let r = &*(l as *const RECT);
                 MoveWindow(h, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
                 post(91, 0)
-            },
+            }
             WM_COMMAND => {
                 let id = w as u16;
                 if w >> 16 == 0 || matches!(id, 1 | 36) && (w >> 16) == EN_CHANGE as usize {
-                    post(id, 0)
+                    post(id, 0);
+                    PostMessageW(h, WM_APP + 3, 0, 0);
                 }
-            },
+            }
             WM_DROPFILES => {
                 let drop = w as HDROP;
                 let mut b = vec![0; 32768];
@@ -45,9 +61,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                     post(92, 0)
                 }
                 DragFinish(drop)
-            },
+            }
             WM_NOTIFY if l != 0 => {
-                let hdr = &* (l as *const NMHDR);
+                let hdr = &*(l as *const NMHDR);
                 if hdr.idFrom == 5 {
                     match hdr.code {
                         LVN_GETDISPINFOW => {
@@ -55,18 +71,21 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                             if i.mask & LVIF_TEXT != 0 && i.cchTextMax > 0 && !i.pszText.is_null() {
                                 let s = PAGE.with_borrow(|p| p.cell(i.iItem as _, i.iSubItem));
                                 let mut n = 0;
-                                for c in s.encode_utf16().take(i.cchTextMax as usize - 1) { *i.pszText.add(n) = c; n += 1 }
+                                for c in s.encode_utf16().take(i.cchTextMax as usize - 1) {
+                                    *i.pszText.add(n) = c;
+                                    n += 1
+                                }
                                 *i.pszText.add(n) = 0
                             }
-                        },
+                        }
                         LVN_COLUMNCLICK => post(93, (*(l as *const NMLISTVIEW)).iSubItem),
                         LVN_ITEMCHANGED | LVN_ODSTATECHANGED => post(94, 0),
-                        _ => ()
+                        _ => (),
                     }
                 }
-            },
-            WM_TIMER => (),
-            _ => return DefWindowProcW(h, msg, w, l)
+            }
+            WM_TIMER | WAKE => (),
+            _ => return DefWindowProcW(h, msg, w, l),
         }
         0
     }
@@ -94,22 +113,29 @@ fn get(h: HWND, n: u16) -> OsString {
 fn choose(h: HWND) -> Option<OsString> {
     unsafe {
         let bi = BROWSEINFOW {
-            hwndOwner: h, lpszTitle: w!("검사할 로컬 폴더를 선택하세요"), ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
+            hwndOwner: h,
+            lpszTitle: w!("검사할 로컬 폴더를 선택하세요"),
+            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
             ..Default::default()
         };
         let item = SHBrowseForFolderW(&bi);
-        if item.is_null() { return None }
+        if item.is_null() {
+            return None;
+        }
         let mut buf = vec![0; 32768];
         let ok = SHGetPathFromIDListEx(item, buf.as_mut_ptr(), 32768, 0);
         CoTaskMemFree(item.cast());
-        (ok != 0).then(|| OsString::from_wide(&buf[..buf.iter().position(| & n | n == 0).unwrap_or(0)]))
+        (ok != 0)
+            .then(|| OsString::from_wide(&buf[..buf.iter().position(|&n| n == 0).unwrap_or(0)]))
     }
 }
 
 fn copy(h: HWND, s: OsString) {
     unsafe {
         let v = wide(s);
-        if OpenClipboard(h) == 0 { return }
+        if OpenClipboard(h) == 0 {
+            return;
+        }
         let m = GlobalAlloc(GMEM_MOVEABLE, 2 * v.len());
         if !m.is_null() {
             let d = GlobalLock(m);
@@ -117,8 +143,12 @@ fn copy(h: HWND, s: OsString) {
                 std::ptr::copy_nonoverlapping(v.as_ptr(), d.cast(), v.len());
                 GlobalUnlock(m);
                 EmptyClipboard();
-                if SetClipboardData(13, m).is_null() { GlobalFree(m); }
-            } else { GlobalFree(m); }
+                if SetClipboardData(13, m).is_null() {
+                    GlobalFree(m);
+                }
+            } else {
+                GlobalFree(m);
+            }
         }
         CloseClipboard();
     }
@@ -126,11 +156,14 @@ fn copy(h: HWND, s: OsString) {
 
 fn selected(h: HWND) -> Vec<usize> {
     unsafe {
-        let mut i = - 1;
+        let mut i = -1;
         let mut a = vec![];
         loop {
             i = SendMessageW(ctl(h, 5), LVM_GETNEXTITEM, i as _, LVNI_SELECTED as _);
-            if i < 0 { break } a.push(i as usize)
+            if i < 0 {
+                break;
+            }
+            a.push(i as usize)
         }
         a
     }
@@ -140,14 +173,23 @@ fn composing(h: HWND) -> bool {
     use windows_sys::Win32::UI::Input::Ime::*;
     unsafe {
         let ctx = ImmGetContext(h);
-        if ctx.is_null() { return false }
+        if ctx.is_null() {
+            return false;
+        }
         let active = ImmGetCompositionStringW(ctx, GCS_COMPSTR, null_mut(), 0) > 0;
         ImmReleaseContext(h, ctx);
         active
     }
 }
 
-unsafe extern "system" fn on_edit(h: HWND, m: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
+unsafe extern "system" fn on_edit(
+    h: HWND,
+    m: u32,
+    w: usize,
+    l: isize,
+    _: usize,
+    _: usize,
+) -> isize {
     let result = unsafe { DefSubclassProc(h, m, w, l) };
     if matches!(m, WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION) {
         post(1, 0);
@@ -158,67 +200,163 @@ unsafe extern "system" fn on_edit(h: HWND, m: u32, w: usize, l: isize, _: usize,
 fn controls(h: HWND) {
     unsafe {
         for (id, title) in [
-        (1, ""), (2, ""), (3, "폴더 선택…"), (4, "범위 추가"), (5, ""), (6, "검색냥   /   파일 찾기"), (7, "먼저 폴더를 고르거나 여기에 끌어 놓으세요."),
-        (8, ""), (9, ""),
-        (13, "똑같은 파일 찾기"), (31, "정리 계획 보기"), (32, "남길 파일 지정"), (33, "그룹 제외"), (34, "선택만 비교"), (35, "두 볼륨에 보존"), (36, ""),
-        (37, "왜 같나요?"), (38, "결과 복사"), (39, "이 폴더 보호"), (40, "내역과 복원"), (41, "규칙 초기화"), (42, "백업 후보"), (43, "목표 용량"), (44,
-        "범위 기억"), (45, "기억한 범위"), (46, "보관 위치…"), (47, "같은 볼륨"),
-        (48, "문서 속 글자 찾기"), (49, "문서 비교"), (50, "관련 버전"), (51, "공백 완화 꺼짐"), (52, "상세 보기"),
-        (10, "파일 찾기"), (11, "용량 많이 쓰는 것 보기"), (12, "두 폴더 비교"), (29, "보호 추가"), (30, "제외 추가"), (14, "글씨 크게"), (15, "다시 검사"),
-        (16, "일시 정지"), (17, "취소"), (18, "조용히 검사"), (19, "범위 비우기"),
-        (20, "경로 복사"), (21, "폴더에서 보기"), (22, "평문 찾기"), (23, "저장"), (24, "불러오기"), (25, "선택 범위"), (26, "상세 정보"), (27, "이름 · 조건"),
-        (28, "폴더 경로")
+            (1, ""),
+            (2, ""),
+            (3, "폴더 선택…"),
+            (4, "범위 추가"),
+            (5, ""),
+            (6, "검색냥   /   파일 찾기"),
+            (7, "먼저 폴더를 고르거나 여기에 끌어 놓으세요."),
+            (8, ""),
+            (9, ""),
+            (13, "똑같은 파일 찾기"),
+            (31, "정리 계획 보기"),
+            (32, "남길 파일 지정"),
+            (33, "그룹 제외"),
+            (34, "선택만 비교"),
+            (35, "두 볼륨에 보존"),
+            (36, ""),
+            (37, "왜 같나요?"),
+            (38, "결과 복사"),
+            (39, "이 폴더 보호"),
+            (40, "내역과 복원"),
+            (41, "규칙 초기화"),
+            (42, "백업 후보"),
+            (43, "목표 용량"),
+            (44, "범위 기억"),
+            (45, "기억한 범위"),
+            (46, "보관 위치…"),
+            (47, "같은 볼륨"),
+            (48, "문서 속 글자 찾기"),
+            (49, "문서 비교"),
+            (50, "관련 버전"),
+            (51, "공백 완화 꺼짐"),
+            (52, "상세 보기"),
+            (10, "파일 찾기"),
+            (11, "용량 많이 쓰는 것 보기"),
+            (12, "두 폴더 비교"),
+            (29, "보호 추가"),
+            (30, "제외 추가"),
+            (14, "글씨 크게"),
+            (15, "다시 검사"),
+            (16, "일시 정지"),
+            (17, "취소"),
+            (18, "조용히 검사"),
+            (19, "범위 비우기"),
+            (20, "경로 복사"),
+            (21, "폴더에서 보기"),
+            (22, "평문 찾기"),
+            (23, "저장"),
+            (24, "불러오기"),
+            (25, "선택 범위"),
+            (26, "상세 정보"),
+            (27, "이름 · 조건"),
+            (28, "폴더 경로"),
         ] {
             let (class, style, ex) = match id {
                 1 | 2 | 36 => (w!("EDIT"), ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE),
-                8 | 9 => (w!("EDIT"), (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL, WS_EX_CLIENTEDGE),
-                5 => (WC_LISTVIEWW, LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS, WS_EX_CLIENTEDGE),
+                8 | 9 => (
+                    w!("EDIT"),
+                    (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL,
+                    WS_EX_CLIENTEDGE,
+                ),
+                5 => (
+                    WC_LISTVIEWW,
+                    LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
+                    WS_EX_CLIENTEDGE,
+                ),
                 6 | 7 | 25..=28 | 43 => (w!("STATIC"), 0, 0),
-                _ => (w!("BUTTON"), 0, 0)
+                _ => (w!("BUTTON"), 0, 0),
             };
-            CreateWindowExW(ex, class, wide(title).as_ptr(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 4, 4, h, id as usize as HMENU,
-            null_mut(), null());
+            CreateWindowExW(
+                ex,
+                class,
+                wide(title).as_ptr(),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+                0,
+                0,
+                4,
+                4,
+                h,
+                id as usize as HMENU,
+                null_mut(),
+                null(),
+            );
         }
         let list = ctl(h, 5);
-        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as _);
-        for (i, title) in ["파일 이름", "크기", "구분", "수정일", "전체 경로"].iter().enumerate() {
+        SendMessageW(
+            list,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            0,
+            (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP) as _,
+        );
+        for (i, title) in ["파일 이름", "크기", "구분", "수정일", "전체 경로"]
+            .iter()
+            .enumerate()
+        {
             let mut name = wide(title);
             let col = LVCOLUMNW {
-                mask: LVCF_TEXT | LVCF_WIDTH, cx: 120, pszText: name.as_mut_ptr(),..Default::default()
+                mask: LVCF_TEXT | LVCF_WIDTH,
+                cx: 120,
+                pszText: name.as_mut_ptr(),
+                ..Default::default()
             };
             SendMessageW(list, LVM_INSERTCOLUMNW, i, &col as *const _ as _);
         }
-        SendMessageW(ctl(h, 1), EM_SETCUEBANNER, 1, w!("예)  ㄷㅋ   또는   ext:pdf,hwp  -백업") as _);
-        SendMessageW(ctl(h, 2), EM_SETCUEBANNER, 1, w!("폴더를 고른 뒤 범위에 추가하세요") as _);
+        SendMessageW(
+            ctl(h, 1),
+            EM_SETCUEBANNER,
+            1,
+            w!("예)  ㄷㅋ   또는   ext:pdf,hwp  -백업") as _,
+        );
+        SendMessageW(
+            ctl(h, 2),
+            EM_SETCUEBANNER,
+            1,
+            w!("폴더를 고른 뒤 범위에 추가하세요") as _,
+        );
         SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
         SetWindowSubclass(ctl(h, 1), Some(on_edit), 1, 0);
         DragAcceptFiles(h, 1);
     }
 }
 
-fn layout(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool) {
+fn layout(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool) {
     layout_at(h, big, fonts, renew, unsafe { GetDpiForWindow(h) } as i32)
 }
 
-fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
+fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) {
     unsafe {
         let mut r = RECT::default();
         GetClientRect(h, &mut r);
-        let scale = | v: i32 | v * dpi / 96;
+        let scale = |v: i32| v * dpi / 96;
         let w = r.right * 96 / dpi;
         let b = r.bottom * 96 / dpi;
         if renew {
-            let old = * fonts;
+            let old = *fonts;
             for (i, x) in fonts.iter_mut().enumerate() {
-                *x = CreateFontW(- scale(if i == 1 {
-                    23
-                } else if big {
-                    19
-                } else {
-                    15
-                }), 0, 0, 0, if i == 1 {
-                    700
-                } else { 400 }, 0, 0, 0, 1, 0, 0, 5, 0, w!("맑은 고딕"));
+                *x = CreateFontW(
+                    -scale(if i == 1 {
+                        23
+                    } else if big {
+                        19
+                    } else {
+                        15
+                    }),
+                    0,
+                    0,
+                    0,
+                    if i == 1 { 700 } else { 400 },
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    5,
+                    0,
+                    w!("맑은 고딕"),
+                );
             }
             for id in 1..=60 {
                 let a = ctl(h, id);
@@ -226,16 +364,16 @@ fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
                     SendMessageW(a, WM_SETFONT, fonts[usize::from(id == 6)] as _, 1);
                 }
             }
-            for f in old { if !f.is_null() { DeleteObject(f); } }
+            for f in old {
+                if !f.is_null() {
+                    DeleteObject(f);
+                }
+            }
         }
-        let pos = | id, x, y, dx: i32, dy: i32 | {
+        let pos = |id, x, y, dx: i32, dy: i32| {
             let a = ctl(h, id);
             if !a.is_null() {
-                ShowWindow(a, if dx > 0 {
-                    SW_SHOWNA
-                } else {
-                    SW_HIDE
-                });
+                ShowWindow(a, if dx > 0 { SW_SHOWNA } else { SW_HIDE });
                 MoveWindow(a, scale(x), scale(y), scale(dx.max(1)), scale(dy.max(1)), 1);
             }
         };
@@ -253,9 +391,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
         pos(24, w - 104, 54, 90, 34);
         pos(3, w - 278, 95, 130, 34);
         pos(4, w - 144, 95, 130, 34);
-        let left = if w > 940 {
-            188
-        } else { 146 };
+        let left = if w > 940 { 188 } else { 146 };
         let right = if w > 1060 { 232 } else { 0 };
         pos(29, 14, 178, left - 8, 31);
         pos(30, 14, 212, left - 8, 31);
@@ -264,10 +400,10 @@ fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
         pos(26, w - right, 145, right - 12, 28);
         pos(9, w - right, 176, right - 14, b - 341);
         pos(5, left + 14, 225, w - left - right - 24, b - 389);
-        let mut dx=left+14;
-        for (id,len) in [(48,171),(49,112),(50,108),(51,157),(52,105)]{
-            pos(id,dx,184,len,34);
-            dx+=len+4;
+        let mut dx = left + 14;
+        for (id, len) in [(48, 171), (49, 112), (50, 108), (51, 157), (52, 105)] {
+            pos(id, dx, 184, len, 34);
+            dx += len + 4;
         }
         pos(13, left + 489, 140, 184, 38);
         let bw = (w - 28) / 8;
@@ -278,7 +414,9 @@ fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
         pos(10, left + 14, 140, 108, 38);
         pos(11, left + 126, 140, 222, 38);
         pos(12, left + 352, 140, 133, 38);
-        for (i, id) in [15, 16, 17, 18, 19].into_iter().enumerate() { pos(id, 14, b - 302 + 33 * i as i32, left - 8, 31); }
+        for (i, id) in [15, 16, 17, 18, 19].into_iter().enumerate() {
+            pos(id, 14, b - 302 + 33 * i as i32, left - 8, 31);
+        }
         let span = (w - 28) / 8;
         for (i, id) in [20, 21, 39, 38, 40, 42, 46, 47].into_iter().enumerate() {
             pos(id, 14 + span * i as i32, b - 91, span - 4, 35);
@@ -286,16 +424,26 @@ fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
         pos(43, 14 + 4 * bw, b - 158, bw, 21);
         pos(7, 16, b - 48, w - 30, 46);
         for (i, x) in [190, 100, 120, 150, 450].into_iter().enumerate() {
-            SendMessageW(ctl(h, 5), LVM_SETCOLUMNWIDTH, i, scale(if big { x * 5 / 4 } else {
-                x
-            }) as _);
+            SendMessageW(
+                ctl(h, 5),
+                LVM_SETCOLUMNWIDTH,
+                i,
+                scale(if big { x * 5 / 4 } else { x }) as _,
+            );
         }
     }
 }
 
 struct App {
-    h: HWND, j: Jobs, v: View, big: bool, fonts: [HFONT; 2], saved: String,
-    saved_roots: Roots, due: Option<Instant>, busy: bool
+    h: HWND,
+    j: Jobs,
+    v: View,
+    big: bool,
+    fonts: [HFONT; 2],
+    saved: String,
+    saved_roots: Roots,
+    due: Option<Instant>,
+    busy: bool,
 }
 
 impl App {
@@ -309,7 +457,8 @@ impl App {
             PAGE.with_borrow_mut(|old| *old = p);
             let list = ctl(self.h, 5);
             let clear = LVITEMW {
-                stateMask: LVIS_SELECTED | LVIS_FOCUSED,..Default::default()
+                stateMask: LVIS_SELECTED | LVIS_FOCUSED,
+                ..Default::default()
             };
             SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, &clear as *const _ as _);
             SendMessageW(list, LVM_SETITEMCOUNT, n, 0);
@@ -323,7 +472,17 @@ impl App {
         self.display(Arc::default());
         self.busy = true;
         self.j.start(self.v.roots.clone());
-        set(self.h, 8, &self.v.roots.iter().map(| (p, r) | format!("[{}]\r\n{}\r\n", r.label(), show(p))).collect::<Vec<_>>().join("\r\n"));
+        set(
+            self.h,
+            8,
+            &self
+                .v
+                .roots
+                .iter()
+                .map(|(p, r)| format!("[{}]\r\n{}\r\n", r.label(), show(p)))
+                .collect::<Vec<_>>()
+                .join("\r\n"),
+        );
         set(self.h, 16, "일시 정지");
         self.status("폴더 확인 중…");
     }
@@ -332,10 +491,15 @@ impl App {
         if self.v.roots.is_empty() {
             self.busy = false;
             self.status("먼저 검사할 폴더를 추가하세요.");
-            return
+            return;
         }
-        if !self.j.done && self.v.mode != 10 { self.status("범위 검사가 끝나면 계산합니다."); return }
-        if self.v.mode != 10 && self.v.mode != 11 && self.v.mode != 12 { self.display(Arc::default()) }
+        if !self.j.done && self.v.mode != 10 {
+            self.status("범위 검사가 끝나면 계산합니다.");
+            return;
+        }
+        if self.v.mode != 10 && self.v.mode != 11 && self.v.mode != 12 {
+            self.display(Arc::default())
+        }
         let label = get(self.h, self.v.mode).to_string_lossy().into_owned();
         set(self.h, 6, &format!("검색냥   /   {label}"));
         self.busy = true;
@@ -346,17 +510,22 @@ impl App {
         unsafe {
             let h = self.h;
             let p = PAGE.with_borrow(Arc::clone);
-            let picked = || selected(h).first().and_then(|&i| p.line(i)).and_then(|l| p.file(&l));
+            let picked = || {
+                selected(h)
+                    .first()
+                    .and_then(|&i| p.line(i))
+                    .and_then(|l| p.file(&l))
+            };
             match id {
                 1 => {
-                    if self.v.mode>=48{
+                    if self.v.mode >= 48 {
                         self.j.filter.cancel();
-                        self.j.view_id+=1;
-                        self.busy=false;
-                        self.due=None;
+                        self.j.view_id += 1;
+                        self.busy = false;
+                        self.due = None;
                         self.display(Arc::default());
                         self.status("입력한 글자로 찾으려면 문서 속 글자 찾기를 누르세요.");
-                        return
+                        return;
                     }
                     self.v.text = get(h, 1).to_string_lossy().into();
                     self.v.content.clear();
@@ -365,12 +534,18 @@ impl App {
                     if self.v.mode >= 13 {
                         self.display(Arc::default())
                     }
-                    self.due = Some(Instant::now() + std::time::Duration::from_millis(65));
-                },
-                3 => if let Some(s) = choose(h) {
-                    SetWindowTextW(ctl(h, 2), wide(s).as_ptr());
-                    self.status("경로를 확인하고 범위에 추가하세요.")
-                },
+                    self.due = Some(if self.v.mode == 10 {
+                        Instant::now()
+                    } else {
+                        Instant::now() + std::time::Duration::from_millis(65)
+                    });
+                }
+                3 => {
+                    if let Some(s) = choose(h) {
+                        SetWindowTextW(ctl(h, 2), wide(s).as_ptr());
+                        self.status("경로를 확인하고 범위에 추가하세요.")
+                    }
+                }
                 4 | 29 | 30 => {
                     let raw = get(h, 2);
                     match local(&PathBuf::from(raw)) {
@@ -378,49 +553,65 @@ impl App {
                             let role = match id {
                                 29 => Role::Protect,
                                 30 => Role::Skip,
-                                _ => Role::Target
+                                _ => Role::Target,
                             };
-                            if let Some((_, r)) = self.v.roots.iter_mut().find(| (p, _) | *p == path) {
+                            if let Some((_, r)) = self.v.roots.iter_mut().find(|(p, _)| *p == path)
+                            {
                                 *r = (*r).max(role)
-                            } else { self.v.roots.push((path, role)) }
+                            } else {
+                                self.v.roots.push((path, role))
+                            }
                             self.start()
-                        },
-                        Err(e) => self.status(&e.to_string())
+                        }
+                        Err(e) => self.status(&e.to_string()),
                     }
-                },
+                }
                 10..=13 | 31 => {
                     self.v.text = get(h, 1).to_string_lossy().into();
                     self.v.content.clear();
-                    if self.v.mode>=48 {self.v.selected.clear()}
+                    if self.v.mode >= 48 {
+                        self.v.selected.clear()
+                    }
                     self.v.mode = id;
                     self.v.target = if id == 31 {
                         get(h, 36).to_string_lossy().trim().to_owned()
                     } else {
                         String::new()
                     };
-                    self.v.col = - 1;
-                    set(h, 6, &format!("검색냥   /   {}", get(h, id).to_string_lossy()));
-                    if id != 31 { self.v.selected.clear() } self.refresh()
-                },
+                    self.v.col = -1;
+                    set(
+                        h,
+                        6,
+                        &format!("검색냥   /   {}", get(h, id).to_string_lossy()),
+                    );
+                    if id != 31 {
+                        self.v.selected.clear()
+                    }
+                    self.refresh()
+                }
                 14 => {
                     self.big = !self.big;
-                    set(h, 14, if self.big {
-                        "기본 글씨"
-                    } else {
-                        "글씨 크게"
-                    });
+                    set(
+                        h,
+                        14,
+                        if self.big {
+                            "기본 글씨"
+                        } else {
+                            "글씨 크게"
+                        },
+                    );
                     layout(h, self.big, &mut self.fonts, true)
-                },
+                }
                 15 => self.start(),
                 16 => {
                     let was = self.j.scan.pause.fetch_xor(true, Ordering::Relaxed);
-                    set(h, 16, if was {
-                        "일시 정지"
+                    set(h, 16, if was { "일시 정지" } else { "계속" });
+                    self.status(if was {
+                        "계속 검사합니다."
                     } else {
-                        "계속"
-                    });
-                    self.status(if was { "계속 검사합니다." } else { "일시 정지" })
-                },
+                        "일시 정지"
+                    })
+                }
                 17 => {
                     self.j.stop();
                     self.j.rows = Arc::default();
@@ -429,100 +620,160 @@ impl App {
                     self.busy = false;
                     self.display(Arc::default());
                     self.status("취소했습니다. 다시 검사로 시작하세요.")
-                },
+                }
                 18 => {
                     let was = self.j.scan.quiet.fetch_xor(true, Ordering::Relaxed);
-                    set(h, 18, if was { "조용히 검사" } else { "조용히 검사 ✓" })
-                },
+                    set(
+                        h,
+                        18,
+                        if was {
+                            "조용히 검사"
+                        } else {
+                            "조용히 검사 ✓"
+                        },
+                    )
+                }
                 19 => {
                     self.v.roots.clear();
                     self.v.destination = None;
                     self.start();
                     set(h, 2, "")
-                },
-                20 => if let Some(r) = picked() {
-                    copy(h, r.path.clone().into_os_string());
-                    self.status("전체 경로를 복사했습니다.")
-                },
-                21 => if let Some(r) = picked() && let Some(folder) = r.path.parent() {
-                    let folder = folder.to_owned();
-                    std::thread::spawn(move || {
-                        if check_dirs(&folder).is_ok() {
-                            CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
-                            ShellExecuteW(null_mut(), w!("open"), wide(folder).as_ptr(), null(), null(), SW_SHOWNORMAL);
-                            CoUninitialize();
-                        }
-                    });
-                },
+                }
+                20 => {
+                    if let Some(r) = picked() {
+                        copy(h, r.path.clone().into_os_string());
+                        self.status("전체 경로를 복사했습니다.")
+                    }
+                }
+                21 => {
+                    if let Some(r) = picked()
+                        && let Some(folder) = r.path.parent()
+                    {
+                        let folder = folder.to_owned();
+                        std::thread::spawn(move || {
+                            if check_dirs(&folder).is_ok() {
+                                CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
+                                ShellExecuteW(
+                                    null_mut(),
+                                    w!("open"),
+                                    wide(folder).as_ptr(),
+                                    null(),
+                                    null(),
+                                    SW_SHOWNORMAL,
+                                );
+                                CoUninitialize();
+                            }
+                        });
+                    }
+                }
                 22 => {
                     let s = get(h, 1).to_string_lossy().into_owned();
-                    if s.trim().is_empty() { self.status("찾을 글자를 검색창에 입력하세요."); return }
+                    if s.trim().is_empty() {
+                        self.status("찾을 글자를 검색창에 입력하세요.");
+                        return;
+                    }
                     self.v.mode = 10;
                     self.v.content = s;
                     self.v.text.clear();
                     self.refresh()
-                },
+                }
                 23 => {
                     self.saved = get(h, 1).to_string_lossy().into();
                     self.status("이 창을 닫을 때까지 조건을 기억합니다.")
-                },
+                }
                 24 => set(h, 1, &self.saved),
-                32 | 33 | 34 => {
+                32..=34 => {
                     let indices = selected(h);
-                    if indices.is_empty() { self.status("목록에서 파일을 먼저 선택하세요."); return }
-                    if id == 34 { self.v.selected.clear() }
+                    if indices.is_empty() {
+                        self.status("목록에서 파일을 먼저 선택하세요.");
+                        return;
+                    }
+                    if id == 34 {
+                        self.v.selected.clear()
+                    }
                     for i in indices {
-                        if let Some(l) = p.line(i) && let Some(r) = p.file(&l) {
-                            if id == 34 { self.v.selected.insert(r.path.clone()); }
-                            else if l.group > 0 && id == 32 { self.v.keep.insert(r.path.clone()); }
-                            else if l.group > 0 { self.v.omit.insert(r.path.clone()); }
-                            else {
+                        if let Some(l) = p.line(i)
+                            && let Some(r) = p.file(&l)
+                        {
+                            if id == 34 {
+                                self.v.selected.insert(r.path.clone());
+                            } else if l.group > 0 && id == 32 {
+                                self.v.keep.insert(r.path.clone());
+                            } else if l.group > 0 {
+                                self.v.omit.insert(r.path.clone());
+                            } else {
                                 self.status("똑같은 파일 찾기에서 그룹을 선택하세요.");
-                                return
+                                return;
                             }
                         }
                     }
                     if id == 34 && self.v.selected.len() < 2 {
                         self.v.selected.clear();
                         self.status("비교할 파일을 두 개 이상 선택하세요.");
-                        return
+                        return;
                     }
                     self.v.mode = 13;
-                    self.v.col = - 1;
+                    self.v.col = -1;
                     self.refresh()
-                },
+                }
                 35 => {
                     self.v.two = !self.v.two;
-                    set(h, 35, if self.v.two {
-                        "두 볼륨 ✓"
-                    } else { "두 볼륨에 보존" });
+                    set(
+                        h,
+                        35,
+                        if self.v.two {
+                            "두 볼륨 ✓"
+                        } else {
+                            "두 볼륨에 보존"
+                        },
+                    );
                     self.refresh()
-                },
-                36 if self.v.mode == 31 => { self.command(31, 0) },
+                }
+                36 if self.v.mode == 31 => self.command(31, 0),
                 37 => {
-                    MessageBoxW(h, w!("크기와 SHA-256을 확인하고 주 데이터를 처음부터 끝까지 대조합니다.\n추가 스트림, 권한, 시간, 위치, 소유권과 보존 가치는 일치 판정에 포함되지 않습니다.\n일치본 미발견은 현재 검사한 범위에만 해당합니다.\n\n문서 비교는 본문과 표 경계를 따로 대조하며 정리 대상을 만들지 않습니다.\n본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다."),
-                    w!("왜 같은 파일인가요?"), MB_OK);
-                },
+                    MessageBoxW(
+                        h,
+                        w!(
+                            "크기와 SHA-256을 확인하고 주 데이터를 처음부터 끝까지 대조합니다.\n추가 스트림, 권한, 시간, 위치, 소유권과 보존 가치는 일치 판정에 포함되지 않습니다.\n일치본 미발견은 현재 검사한 범위에만 해당합니다.\n\n문서 비교는 본문과 표 경계를 따로 대조하며 정리 대상을 만들지 않습니다.\n본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다."
+                        ),
+                        w!("왜 같은 파일인가요?"),
+                        MB_OK,
+                    );
+                }
                 38 => {
                     let mut csv = String::from("번호,크기_바이트,그룹,판정\r\n");
-                    for i in 0..p.len() { let Some(l) = p.line(i) else { continue };
-                    let k = p.cell(i, 2);
-                    let safe: String = k.chars().filter(|x| x.is_alphanumeric() || *x == ' ').collect();
-                    csv += &format!("{},{},{},{}\r\n", i + 1, l.size, l.group, safe)
+                    for i in 0..p.len() {
+                        let Some(l) = p.line(i) else { continue };
+                        let k = p.cell(i, 2);
+                        let safe: String = k
+                            .chars()
+                            .filter(|x| x.is_alphanumeric() || *x == ' ')
+                            .collect();
+                        csv += &format!("{},{},{},{}\r\n", i + 1, l.size, l.group, safe)
                     }
                     copy(h, csv.into());
                     self.status("경로와 이름을 가린 CSV를 복사했습니다.")
-                },
-                39 => if let Some(r) = picked() && let Some(dir) = r.path.parent() {
-                    if !self.v.roots.contains(&(dir.into(), Role::Protect)) {
-                        self.v.roots.push((dir.into(), Role::Protect))
+                }
+                39 => {
+                    if let Some(r) = picked()
+                        && let Some(dir) = r.path.parent()
+                    {
+                        if !self.v.roots.contains(&(dir.into(), Role::Protect)) {
+                            self.v.roots.push((dir.into(), Role::Protect))
+                        }
+                        self.start()
                     }
-                    self.start()
-                },
+                }
                 40 => {
-                    MessageBoxW(h, w!("실제 파일 이동이 잠겨 있습니다. 이 프리뷰에서 실행한 작업과 복원할 파일은 없습니다.\n시험용 보관함과 저널은 프리뷰에서 열 수 없습니다."), w!("작업 내역과 복원"),
-                    MB_OK);
-                },
+                    MessageBoxW(
+                        h,
+                        w!(
+                            "실제 파일 이동이 잠겨 있습니다. 이 프리뷰에서 실행한 작업과 복원할 파일은 없습니다.\n시험용 보관함과 저널은 프리뷰에서 열 수 없습니다."
+                        ),
+                        w!("작업 내역과 복원"),
+                        MB_OK,
+                    );
+                }
                 41 => {
                     self.v.omit.clear();
                     self.v.keep.clear();
@@ -532,115 +783,158 @@ impl App {
                     set(h, 36, "");
                     set(h, 35, "두 볼륨에 보존");
                     self.refresh()
-                },
+                }
                 42 => {
                     self.v.mode = 42;
                     self.v.col = 1;
                     self.v.desc = true;
                     self.refresh()
-                },
+                }
                 44 => {
                     self.saved_roots = self.v.roots.clone();
                     self.status("이 창을 닫을 때까지 현재 범위를 기억합니다.")
-                },
+                }
                 45 => {
                     self.v.roots = self.saved_roots.clone();
                     self.start()
-                },
+                }
                 48..=50 => {
                     self.v.selected.clear();
-                    if id==49 {
-                        let mut indices=selected(h);
-                        if indices.is_empty() && p.len()==2 { indices.extend([0,1]); }
+                    if id == 49 {
+                        let mut indices = selected(h);
+                        if indices.is_empty() && p.len() == 2 {
+                            indices.extend([0, 1]);
+                        }
                         for index in indices {
-                            if let Some(l)=p.line(index) && let Some(r)=p.file(&l) {
+                            if let Some(l) = p.line(index)
+                                && let Some(r) = p.file(&l)
+                            {
                                 self.v.selected.insert(r.path.clone());
                             }
                         }
-                        if self.v.selected.len()!=2 {
+                        if self.v.selected.len() != 2 {
                             self.status("목록에서 문서 두 개를 Ctrl로 선택하세요.");
-                            return
+                            return;
                         }
                     }
-                    self.v.content=get(h,1).to_string_lossy().into_owned();
+                    self.v.content = get(h, 1).to_string_lossy().into_owned();
                     self.v.text.clear();
-                    self.v.mode=id;
-                    self.v.col=-1;
+                    self.v.mode = id;
+                    self.v.col = -1;
                     self.refresh()
-                },
+                }
                 51 => {
-                    self.v.relax=!self.v.relax;
-                    set(h,51,if self.v.relax{"공백 완화 켜짐"}else{"공백 완화 꺼짐"});
-                    if self.v.mode==49{self.refresh()}
-                },
-                52 => {
-                    let detail=selected(h).first().map(|&i|p.detail(i)).unwrap_or_else(||p.note.clone());
-                    MessageBoxW(h,wide(detail.chars().take(850).collect::<String>()).as_ptr(),w!("상세 정보"),MB_OK);
-                },
-                46 => if let Some(raw) = choose(h) {
-                    match local(&PathBuf::from(raw)) {
-                        Ok(dst) => {
-                            self.v.destination = Some(dst);
-                            self.command(31, 0)
+                    self.v.relax = !self.v.relax;
+                    set(
+                        h,
+                        51,
+                        if self.v.relax {
+                            "공백 완화 켜짐"
+                        } else {
+                            "공백 완화 꺼짐"
                         },
-                        Err(e) => self.status(&e.to_string())
+                    );
+                    if self.v.mode == 49 {
+                        self.refresh()
                     }
-                },
+                }
+                52 => {
+                    let detail = selected(h)
+                        .first()
+                        .map(|&i| p.detail(i))
+                        .unwrap_or_else(|| p.note.clone());
+                    MessageBoxW(
+                        h,
+                        wide(detail.chars().take(850).collect::<String>()).as_ptr(),
+                        w!("상세 정보"),
+                        MB_OK,
+                    );
+                }
+                46 => {
+                    if let Some(raw) = choose(h) {
+                        match local(&PathBuf::from(raw)) {
+                            Ok(dst) => {
+                                self.v.destination = Some(dst);
+                                self.command(31, 0)
+                            }
+                            Err(e) => self.status(&e.to_string()),
+                        }
+                    }
+                }
                 47 => {
                     self.v.destination = None;
                     self.command(31, 0)
-                },
+                }
                 90 | 91 => layout(h, self.big, &mut self.fonts, id == 91),
                 92 => self.status("끌어온 폴더를 확인하고 범위 추가를 누르세요."),
                 93 => {
                     self.v.desc = self.v.col == arg && !self.v.desc;
                     self.v.col = arg;
                     self.refresh()
-                },
-                94 => if let Some(&i) = selected(h).first() { set(h, 9, &p.detail(i)) },
-                _ => ()
+                }
+                94 => {
+                    if let Some(&i) = selected(h).first() {
+                        set(h, 9, &p.detail(i))
+                    }
+                }
+                _ => (),
             }
         }
     }
     fn pump(&mut self) {
         self.j.reap();
         let q = QUEUE.with_borrow_mut(std::mem::take);
-        for (id, n) in q { self.command(id, n) }
-        if self.due.is_some_and(| d | Instant::now() >= d) { self.refresh() }
+        for (id, n) in q {
+            self.command(id, n)
+        }
+        if self.due.is_some_and(|d| Instant::now() >= d) {
+            self.refresh()
+        }
         if self.busy && self.j.done && !self.j.scan.pause.load(Ordering::Relaxed) {
-            self.status(&format!("검사 중 · 발견 {}개 · {} 읽음 · {}", self.j.rows.len(), unit(self.j.filter.bytes.load(Ordering::Relaxed)),
-            self.j.report.summary()));
+            self.status(&format!(
+                "검사 중 · 발견 {}개 · {} 읽음 · {}",
+                self.j.rows.len(),
+                unit(self.j.filter.bytes.load(Ordering::Relaxed)),
+                self.j.report.summary()
+            ));
         }
         while let Ok((id, event)) = self.j.rx.try_recv() {
             match event {
-                Event::Progress(n, s) if id == self.j.id => self.status(&format!("발견 {n}개 · {s}")),
+                Event::Progress(n, s) if id == self.j.id => {
+                    self.status(&format!("발견 {n}개 · {s}"))
+                }
                 Event::Ready(rows, rep, done) if id == self.j.id => {
                     self.j.rows = rows;
                     self.j.report = rep;
                     self.j.done = done;
-                    if done || self.v.mode == 10 && self.v.content.is_empty() { self.refresh() }
-                },
+                    if done || self.v.mode == 10 && self.v.content.is_empty() {
+                        self.refresh()
+                    }
+                }
                 Event::Page(result) if id == self.j.view_id => {
                     self.busy = false;
                     match result {
                         Ok(p) => {
-                            self.status(&format!("{} · {}개 발견 · {} 읽음 · {}", if self.j.done {
-                                "완료"
-                            } else {
-                                "검사 중"
-                            }, self.j.rows.len(), unit(self.j.filter.bytes.load(Ordering::Relaxed)), p.summary));
+                            self.status(&format!(
+                                "{} · {}개 발견 · {} 읽음 · {}",
+                                if self.j.done { "완료" } else { "검사 중" },
+                                self.j.rows.len(),
+                                unit(self.j.filter.bytes.load(Ordering::Relaxed)),
+                                p.summary
+                            ));
                             self.display(p)
-                        }, Err(e) => {
+                        }
+                        Err(e) => {
                             self.display(Arc::default());
                             self.status(&e)
                         }
                     }
-                },
+                }
                 Event::Changed if id == self.j.id => {
                     self.start();
                     self.status("변경 감지 · 범위를 다시 확인합니다.")
-                },
-                _ => ()
+                }
+                _ => (),
             }
         }
     }
@@ -651,23 +945,57 @@ pub fn run() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _, dwICC: ICC_LISTVIEW_CLASSES
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
+            dwICC: ICC_LISTVIEW_CLASSES,
         });
         let instance = GetModuleHandleW(null());
         let wc = WNDCLASSW {
-            hInstance: instance, lpszClassName: w!("HackNyangFinder"), lpfnWndProc: Some(proc), hCursor: LoadCursorW(null_mut(),
-            IDC_ARROW), hbrBackground: (COLOR_BTNFACE + 1) as _,..Default::default()
+            hInstance: instance,
+            lpszClassName: w!("HackNyangFinder"),
+            lpfnWndProc: Some(proc),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hbrBackground: (COLOR_BTNFACE + 1) as _,
+            ..Default::default()
         };
         RegisterClassW(&wc);
-        let h = CreateWindowExW(0, wc.lpszClassName, wide(format!("검색냥  ·  파일 찾기와 정리 미리보기   {}", env!("CARGO_PKG_VERSION"))).as_ptr(), WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1240 * GetDpiForSystem() as i32 / 96, 770 * GetDpiForSystem() as i32 / 96, null_mut(), null_mut(), instance, null());
-        if h.is_null() { return }
+        let h = CreateWindowExW(
+            0,
+            wc.lpszClassName,
+            wide(format!(
+                "검색냥  ·  파일 찾기와 정리 미리보기   {}",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            1240 * GetDpiForSystem() as i32 / 96,
+            770 * GetDpiForSystem() as i32 / 96,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        if h.is_null() {
+            return;
+        }
         controls(h);
         let mut app = App {
-            h, j: Jobs::default(), v: View {
-                mode: 10, col: - 1,..Default::default()
-            }, big: false, fonts: [null_mut(); 2], saved: String::new(), saved_roots: vec![], due: None, busy: false
+            h,
+            j: Jobs::default(),
+            v: View {
+                mode: 10,
+                col: -1,
+                ..Default::default()
+            },
+            big: false,
+            fonts: [null_mut(); 2],
+            saved: String::new(),
+            saved_roots: vec![],
+            due: None,
+            busy: false,
         };
+        app.j.window = h as usize;
         layout(h, false, &mut app.fonts, true);
         ShowWindow(h, SW_SHOW);
         UpdateWindow(h);
@@ -677,22 +1005,38 @@ pub fn run() {
             if msg.message == WM_KEYDOWN && !(msg.hwnd == ctl(h, 1) && composing(msg.hwnd)) {
                 let ctrl = GetKeyState(VK_CONTROL as _) < 0;
                 match msg.wParam {
-                    70 if ctrl => { SetFocus(ctl(h, 1)); continue },
-                    67 if ctrl && GetKeyState(VK_SHIFT as _) < 0 => { app.command(20, 0); continue },
-                    27 => { app.command(17, 0); continue },
+                    70 if ctrl => {
+                        SetFocus(ctl(h, 1));
+                        continue;
+                    }
+                    67 if ctrl && GetKeyState(VK_SHIFT as _) < 0 => {
+                        app.command(20, 0);
+                        continue;
+                    }
+                    27 => {
+                        app.command(17, 0);
+                        continue;
+                    }
                     13 => {
-                        if GetFocus() == ctl(h, 1) { app.command(if app.v.mode==48{48}else{10}, 0) } continue
-                    },
-                    9 => if IsDialogMessageW(h, &msg) != 0 { continue },
-                    _ => ()
+                        if GetFocus() == ctl(h, 1) {
+                            app.command(if app.v.mode == 48 { 48 } else { 10 }, 0)
+                        }
+                        continue;
+                    }
+                    9 if IsDialogMessageW(h, &msg) != 0 => continue,
+                    _ => (),
                 }
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-            if IsWindow(h) != 0 { app.pump() }
+            if IsWindow(h) != 0 {
+                app.pump()
+            }
         }
         app.j.close();
-        for f in app.fonts { DeleteObject(f); }
+        for f in app.fonts {
+            DeleteObject(f);
+        }
         CoUninitialize();
     }
 }
@@ -700,38 +1044,65 @@ pub fn run() {
 #[test]
 fn p03_dpi_layout() {
     unsafe {
-        InitCommonControlsEx(&INITCOMMONCONTROLSEX{
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _, dwICC: ICC_LISTVIEW_CLASSES
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
+            dwICC: ICC_LISTVIEW_CLASSES,
         });
-        let mut fonts = [null_mut();2];
-        for dpi in [96,120,144,192] {
-            let width = 1224*dpi/96;
-            let height = 730*dpi/96;
-            let h=CreateWindowExW(0,w!("STATIC"),w!("배율 시험"),WS_POPUP,0,0,width,height,
-                null_mut(),null_mut(),GetModuleHandleW(null()),null());
+        let mut fonts = [null_mut(); 2];
+        for dpi in [96, 120, 144, 192] {
+            let width = 1224 * dpi / 96;
+            let height = 730 * dpi / 96;
+            let h = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                w!("배율 시험"),
+                WS_POPUP,
+                0,
+                0,
+                width,
+                height,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
             assert!(!h.is_null());
             controls(h);
-            for big in [false,true] {
-                layout_at(h,big,&mut fonts,true,dpi);
-                let mut rects=vec![];
+            for big in [false, true] {
+                layout_at(h, big, &mut fonts, true, dpi);
+                let mut rects = vec![];
                 for id in 1..=60 {
-                    let a=ctl(h,id);
-                    if a.is_null() || GetWindowLongW(a,GWL_STYLE) as u32 & WS_VISIBLE==0 {continue}
-                    let mut r=RECT::default();
-                    GetWindowRect(a,&mut r);
-                    assert!(r.left>=0 && r.right<=width && r.top>=0 && r.bottom<=height,"{id} @ {dpi}");
-                    for (n,prev) in &rects {
-                        let mut overlap=RECT::default();
-                        assert_eq!(IntersectRect(&mut overlap,prev,&r),0,"{id} overlaps {n} @ {dpi}");
+                    let a = ctl(h, id);
+                    if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
+                        continue;
                     }
-                    rects.push((id,r));
+                    let mut r = RECT::default();
+                    GetWindowRect(a, &mut r);
+                    assert!(
+                        r.left >= 0 && r.right <= width && r.top >= 0 && r.bottom <= height,
+                        "{id} @ {dpi}"
+                    );
+                    for (n, prev) in &rects {
+                        let mut overlap = RECT::default();
+                        assert_eq!(
+                            IntersectRect(&mut overlap, prev, &r),
+                            0,
+                            "{id} overlaps {n} @ {dpi}"
+                        );
+                    }
+                    rects.push((id, r));
                 }
-                assert!(rects.len()>=40);
-                println!("모의 {}% 큰글씨={big} 컨트롤 {}개",dpi*100/96,rects.len());
+                assert!(rects.len() >= 40);
+                println!(
+                    "모의 {}% 큰글씨={big} 컨트롤 {}개",
+                    dpi * 100 / 96,
+                    rects.len()
+                );
             }
             DestroyWindow(h);
         }
-        for f in fonts {DeleteObject(f);}
+        for f in fonts {
+            DeleteObject(f);
+        }
     }
 }
-

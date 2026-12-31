@@ -57,6 +57,6 @@ if __name__=='__main__':
         root=make()
         saved.write_text(root.name)
     for path in sys.argv[1:]:
-        print("B2" if path==sys.argv[1] and len(sys.argv)>2 else "C")
+        print(Path(path).parent.name)
         run(Path(path).resolve(),root)
 

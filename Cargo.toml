@@ -1,6 +1,6 @@
 [package]
 name = "HackNyangFinder"
-version = "0.2.0-preview.1"
+version = "0.2.0-preview.2"
 edition = "2024"
 license = "Apache-2.0"
 include = ["src/**", "app.manifest", "build.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "NOTICE.txt"]

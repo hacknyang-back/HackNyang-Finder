@@ -1,6 +1,6 @@
 # 검색냥 시작 안내
 
-**0.2.0-preview.1 · Windows x64 · 읽기 전용**
+**0.2.0-preview.2 · Windows x64 · 읽기 전용**
 
 1. ZIP을 새 폴더에 모두 풀고 HackNyangFinder.exe를 엽니다. 설치나 관리자 권한이 필요 없습니다. 이번 버전은 전자서명이 없어 Windows에서 경고가 나올 수 있습니다. 출처와 해시를 확인하기 전에는 실행하지 마세요.
 2. **폴더 선택**을 누르거나 폴더를 창에 끌어 놓습니다. 경로를 확인하고 **범위 추가**를 누르세요. 컴퓨터 전체를 자동으로 검사하지 않습니다.
@@ -12,7 +12,7 @@
 ZIP과 함께 받은 SHA256SUMS.txt에서 파일명 옆 64자리를 찾습니다. 파일이 있는 폴더에서 PowerShell을 열고 아래 명령을 실행하세요.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\HackNyangFinder-0.2.0-preview.1-windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\HackNyangFinder-0.2.0-preview.2-windows-x64.zip
 Get-FileHash -Algorithm SHA256 .\HackNyangFinder.exe
 ```
 

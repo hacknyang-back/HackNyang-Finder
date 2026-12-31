@@ -1,132 +1,218 @@
 //! 경로 없이 바이트만 전달한다. 자식에 제한을 적용하기 전까지 본문을 보내지 않는다.
 use super::*;
-use crate::scan::{Entry,meta};
-use std::{io::Write, os::windows::{io::AsRawHandle,process::CommandExt},
-    process::{Child,Command,Stdio},ptr::null,thread,time::{Duration,Instant}};
-use windows_sys::Win32::{Foundation::{CloseHandle,HANDLE},System::JobObjects::*};
+use crate::scan::{Entry, meta};
+use std::{
+    io::Write,
+    os::windows::{io::AsRawHandle, process::CommandExt},
+    process::{Child, Command, Stdio},
+    ptr::null,
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, HANDLE},
+    System::JobObjects::*,
+};
 
-const BAD:&str="문서 분석기 응답 오류";
-const IO:&str="읽기 실패 또는 파일 변경";
-const LIMIT:usize=4<<20;
+const BAD: &str = "문서 분석기 응답 오류";
+const IO: &str = "읽기 실패 또는 파일 변경";
+const LIMIT: usize = 4 << 20;
 
-fn put(v:&mut Vec<u8>,s:&str){
+fn put(v: &mut Vec<u8>, s: &str) {
     v.extend_from_slice(&(s.len() as u32).to_le_bytes());
     v.extend_from_slice(s.as_bytes())
 }
-fn wire(doc:&Document)->Vec<u8>{
-    let mut v=vec![1,doc.partial as u8];
-    put(&mut v,&doc.scope);
+fn wire(doc: &Document) -> Vec<u8> {
+    let mut v = vec![1, doc.partial as u8];
+    put(&mut v, &doc.scope);
     v.extend_from_slice(&(doc.assets.len() as u32).to_le_bytes());
-    for asset in &doc.assets{v.extend_from_slice(asset)}
-    for (k,t) in &doc.blocks{put(&mut v,k);put(&mut v,t)}
+    for asset in &doc.assets {
+        v.extend_from_slice(asset)
+    }
+    for (k, t) in &doc.blocks {
+        put(&mut v, k);
+        put(&mut v, t)
+    }
     v
 }
-pub fn child(kind:&str){
-    let mut b=vec![];
-    if std::io::stdin().take(MAX_FILE as u64+1).read_to_end(&mut b).is_err(){return}
-    let out=match parse(kind,&b){
-        Ok(d)=>wire(&d),
-        Err(s)=>{let mut v=vec![0];put(&mut v,s);v}
+pub fn child(kind: &str) {
+    let mut b = vec![];
+    if std::io::stdin()
+        .take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut b)
+        .is_err()
+    {
+        return;
+    }
+    let out = match parse(kind, &b) {
+        Ok(d) => wire(&d),
+        Err(s) => {
+            let mut v = vec![0];
+            put(&mut v, s);
+            v
+        }
     };
-    let _=std::io::stdout().write_all(&out);
+    let _ = std::io::stdout().write_all(&out);
 }
-fn take<'a>(b:&mut &'a [u8],n:usize)->Result<&'a [u8]>{
-    let (part,rest)=b.split_at_checked(n).ok_or(BAD)?;*b=rest;Ok(part)
+fn take<'a>(b: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
+    let (part, rest) = b.split_at_checked(n).ok_or(BAD)?;
+    *b = rest;
+    Ok(part)
 }
-fn len(b:&mut &[u8])->Result<usize>{
-    Ok(u32::from_le_bytes(take(b,4)?.try_into().unwrap()) as usize)
+fn len(b: &mut &[u8]) -> Result<usize> {
+    Ok(u32::from_le_bytes(take(b, 4)?.try_into().unwrap()) as usize)
 }
-fn string(b:&mut &[u8])->Result<String>{
-    let n=len(b)?;
-    String::from_utf8(take(b,n)?.to_vec()).map_err(|_|BAD)
+fn string(b: &mut &[u8]) -> Result<String> {
+    let n = len(b)?;
+    String::from_utf8(take(b, n)?.to_vec()).map_err(|_| BAD)
 }
-fn unpack(mut b:&[u8])->std::result::Result<Document,String>{
-    match take(&mut b,1)?[0]{
-        0=>return Err(string(&mut b)?),
-        1=>(),
-        _=>return Err(BAD.into())
+fn unpack(mut b: &[u8]) -> std::result::Result<Document, String> {
+    match take(&mut b, 1)?[0] {
+        0 => return Err(string(&mut b)?),
+        1 => (),
+        _ => return Err(BAD.into()),
     }
-    let mut doc=Document{partial:take(&mut b,1)?[0]!=0,scope:string(&mut b)?,..Default::default()};
-    let n=len(&mut b)?;
-    if n>512{return Err(BAD.into())}
-    for _ in 0..n{doc.assets.push(take(&mut b,32)?.try_into().unwrap())}
-    while !b.is_empty(){
-        let kind=string(&mut b)?;
-        doc.push(&kind,string(&mut b)?)?;
+    let mut doc = Document {
+        partial: take(&mut b, 1)?[0] != 0,
+        scope: string(&mut b)?,
+        ..Default::default()
+    };
+    let n = len(&mut b)?;
+    if n > 512 {
+        return Err(BAD.into());
     }
-    if !doc.has_text(){return Err(BAD.into())}
+    for _ in 0..n {
+        doc.assets.push(take(&mut b, 32)?.try_into().unwrap())
+    }
+    while !b.is_empty() {
+        let kind = string(&mut b)?;
+        doc.push(&kind, string(&mut b)?)?;
+    }
+    if !doc.has_text() {
+        return Err(BAD.into());
+    }
     Ok(doc)
 }
 struct Job(HANDLE);
-impl Drop for Job{fn drop(&mut self){unsafe{CloseHandle(self.0);}}}
-fn restrict(child:&Child)->Result<Job>{
-    let mut limits=JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_PROCESS_MEMORY
-        |JOB_OBJECT_LIMIT_PROCESS_TIME|JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-    limits.BasicLimitInformation.ActiveProcessLimit=1;
-    limits.BasicLimitInformation.PerProcessUserTimeLimit=30_000_000;
-    limits.ProcessMemoryLimit=192<<20;
-    unsafe{
-        let job=Job(CreateJobObjectW(null(),null()));
-        if job.0.is_null() || SetInformationJobObject(job.0,JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),size_of_val(&limits) as u32)==0 ||
-            AssignProcessToJobObject(job.0,child.as_raw_handle())==0{
-            return Err("격리 제한을 설정할 수 없음")
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+fn restrict(child: &Child) -> Result<Job> {
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        | JOB_OBJECT_LIMIT_PROCESS_TIME
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.BasicLimitInformation.PerProcessUserTimeLimit = 30_000_000;
+    limits.ProcessMemoryLimit = 192 << 20;
+    unsafe {
+        let job = Job(CreateJobObjectW(null(), null()));
+        if job.0.is_null()
+            || SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of_val(&limits) as u32,
+            ) == 0
+            || AssignProcessToJobObject(job.0, child.as_raw_handle()) == 0
+        {
+            return Err("격리 제한을 설정할 수 없음");
         }
         Ok(job)
     }
 }
-pub(super) fn read(r:&Entry,c:&Control)->std::result::Result<Document,String>{
-    if r.meta.size>MAX_FILE as u64{return Err("문서 16MiB 초과".into())}
-    if r.sensitive(){return Err("민감한 위치 · 본문 검사 제외".into())}
-    let mut f=r.reader().map_err(|_|IO)?;
-    let mut input=Vec::with_capacity(r.meta.size as usize);
-    let mut block=[0;32768];
-    loop{
-        let n=f.read(&mut block).map_err(|_|IO)?;
-        if n==0{break}
-        if !c.tick(n){return Err("취소".into())}
-        if input.len()+n>MAX_FILE{return Err(IO.into())}
+pub(super) fn read(r: &Entry, c: &Control) -> std::result::Result<Document, String> {
+    if r.meta.size > MAX_FILE as u64 {
+        return Err("문서 16MiB 초과".into());
+    }
+    if r.sensitive() {
+        return Err("민감한 위치 · 본문 검사 제외".into());
+    }
+    let mut f = r.reader().map_err(|_| IO)?;
+    let mut input = Vec::with_capacity(r.meta.size as usize);
+    let mut block = [0; 32768];
+    loop {
+        let n = f.read(&mut block).map_err(|_| IO)?;
+        if n == 0 {
+            break;
+        }
+        if !c.tick(n) {
+            return Err("취소".into());
+        }
+        if input.len() + n > MAX_FILE {
+            return Err(IO.into());
+        }
         input.extend_from_slice(&block[..n])
     }
-    if input.len() as u64!=r.meta.size || meta(&f).ok()!=Some(r.meta){return Err(IO.into())}
-    let mut child=Command::new(std::env::current_exe().map_err(|_|BAD)?)
-        .args(["--read-document",&r.ext]).creation_flags(0x08000000)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|"분석기 시작 실패")?;
-    let _job=match restrict(&child){
-        Ok(job)=>job,
-        Err(e)=>{let _=child.kill();let _=child.wait();return Err(e.into())}
+    if input.len() as u64 != r.meta.size || meta(&f).ok() != Some(r.meta) {
+        return Err(IO.into());
+    }
+    let mut child = Command::new(std::env::current_exe().map_err(|_| BAD)?)
+        .args(["--read-document", &r.ext])
+        .creation_flags(0x08000000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "분석기 시작 실패")?;
+    let _job = match restrict(&child) {
+        Ok(job) => job,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e.into());
+        }
     };
-    let mut pipe=child.stdin.take().ok_or(BAD)?;
-    let output=child.stdout.take().ok_or(BAD)?;
-    let writer=thread::spawn(move||pipe.write_all(&input));
-    let reader=thread::spawn(move||{
-        let mut bytes=vec![];output.take(LIMIT as u64+1).read_to_end(&mut bytes).map(|_|bytes)
+    let mut pipe = child.stdin.take().ok_or(BAD)?;
+    let output = child.stdout.take().ok_or(BAD)?;
+    let writer = thread::spawn(move || pipe.write_all(&input));
+    let reader = thread::spawn(move || {
+        let mut bytes = vec![];
+        output
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
     });
-    let start=Instant::now();
-    let result=loop{
-        if start.elapsed()>Duration::from_secs(6)||c.stop.load(std::sync::atomic::Ordering::Relaxed){
-            let _=child.kill();let _=child.wait();break Err("취소 또는 분석 시간 제한 초과")
+    let start = Instant::now();
+    let result = loop {
+        if start.elapsed() > Duration::from_secs(6)
+            || c.stop.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err("취소 또는 분석 시간 제한 초과");
         }
-        match child.try_wait(){
-            Ok(Some(x)) if x.success()=>break Ok(()),
-            Ok(Some(_))=>break Err("분석기 종료 · 손상 또는 자원 제한"),
-            Err(_)=>{let _=child.kill();let _=child.wait();break Err(BAD)},
-            _=>thread::sleep(Duration::from_millis(5))
+        match child.try_wait() {
+            Ok(Some(x)) if x.success() => break Ok(()),
+            Ok(Some(_)) => break Err("분석기 종료 · 손상 또는 자원 제한"),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(BAD);
+            }
+            _ => thread::sleep(Duration::from_millis(5)),
         }
     };
-    let write=writer.join();
-    let read=reader.join();
+    let write = writer.join();
+    let read = reader.join();
     result?;
-    write.map_err(|_|BAD)?.map_err(|_|BAD)?;
-    let data=read.map_err(|_|BAD)?.map_err(|_|BAD)?;
-    if data.len()>LIMIT || meta(&f).ok()!=Some(r.meta){return Err(IO.into())}
+    write.map_err(|_| BAD)?.map_err(|_| BAD)?;
+    let data = read.map_err(|_| BAD)?.map_err(|_| BAD)?;
+    if data.len() > LIMIT || meta(&f).ok() != Some(r.meta) {
+        return Err(IO.into());
+    }
     unpack(&data)
 }
 
 #[cfg(test)]
 #[test]
-fn malformed_reply(){
-    for bad in [&[][..],&[1,0,255,255,255,255],&[0,0]]{assert!(unpack(bad).is_err())}
+fn malformed_reply() {
+    for bad in [&[][..], &[1, 0, 255, 255, 255, 255], &[0, 0]] {
+        assert!(unpack(bad).is_err())
+    }
 }
-
