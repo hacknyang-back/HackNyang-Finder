@@ -1,2 +1,7 @@
 #![windows_subsystem="windows"]
-fn main(){unsafe{assert!(!windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()).is_null());}}
+mod scan;
+mod query;
+mod model;
+mod ui;
+fn main(){ui::run()}
+#[cfg(test)] mod check;
