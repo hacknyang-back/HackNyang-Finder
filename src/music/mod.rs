@@ -103,6 +103,17 @@ impl Song {
         &self.raw[self.info.audio.clone()]
     }
 }
+pub(crate) fn audio_label(_a: &[i16], _b: &[i16], _c: &Control) -> Result<String, String> {
+    #[cfg(feature = "fingerprint")]
+    {
+        let r = fingerprint::compare(_a, _b, _c)?;
+        Ok(format!("음향 · {}", r.label))
+    }
+    #[cfg(not(feature = "fingerprint"))]
+    {
+        Ok("음향 지문 없음".into())
+    }
+}
 struct Verdict {
     label: &'static str,
     detail: String,

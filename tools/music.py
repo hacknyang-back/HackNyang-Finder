@@ -68,7 +68,7 @@ def run(exe):
             if label=='0.5초 지연':assert '+0.5초' in note
             if label=='태그':assert all(s in note for s in ['제목, 앨범 그림','검색냥','연습실','44100','트랙  2','겨울'])
             if label=='그림':assert '차이 · 앨범 그림' in note
-            if shot:g.snap('D/'+shot)
+            if shot:g.snap(shot)
             if label=='무음':
                 for n in [55,56,58,59,57]:
                     g.click(n);time.sleep(.12);print(n,g.get(7));assert g.get(7).startswith({55:'A ',56:'B ',58:'A ',59:'B ',57:'재생 중지'}[n])

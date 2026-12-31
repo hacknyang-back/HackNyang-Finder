@@ -1,0 +1,36 @@
+PASS HWPX 순서와 경계
+PASS DOCX 분할 문자열
+PASS PDF 유니코드 매핑
+PASS HWP 손상 구형 또는 손상된 HWP 복합 파일
+PASS 손상 ZIP ZIP 구조 손상 또는 미지원
+PASS 상위 경로 안전하지 않은 내부 경로
+PASS 드라이브 경로 안전하지 않은 내부 경로
+PASS 역슬래시 안전하지 않은 내부 경로
+PASS 압축 폭탄 제한 해제 크기·비율 또는 항목 제한 초과
+PASS 엔티티 DTD·외부 엔티티 금지
+PASS 원격 참조 외부 참조 또는 실행 요소
+PASS 인코딩된 원격 참조 외부 참조 또는 실행 요소
+PASS 잘못된 태그 XML 구조 손상
+PASS 깊이 제한 XML 구조 손상
+PASS 본문 없음 본문 문단 없음
+PASS 이름 충돌 안전하지 않은 내부 경로
+PASS 매크로 외부 참조 또는 실행 요소
+PASS 잘못된 그림 참조 그림 참조 누락
+PASS 누락 그림 그림 파일 누락
+PASS 반복 구역 본문 순서 오류
+PASS 누락 구역 본문 구역 순서 누락
+PASS DOCX 외부 관계 외부 참조 또는 실행 요소
+PASS PDF 순환 참조 PDF 구조 손상 또는 지원하지 않는 구조
+PASS PDF 외부 동작 PDF 외부 참조·동작 또는 보호 문서
+PASS PDF 문자표 누락 PDF 글꼴 문자표 미지원
+PASS PDF 스캔·텍스트 없음 텍스트 없음 · 그림 또는 스캔 문서일 수 있음
+PASS PDF 손상 PDF 구조 손상 또는 지원하지 않는 구조
+PASS ZIP 검사값 ZIP 검사값 오류
+PASS ZIP 헤더 불일치 ZIP 구조 손상 또는 미지원
+PASS 머리말 배치 호환
+PASS 개체 속성 외부 참조 또는 실행 요소
+PASS 개체 내용 외부 참조 또는 실행 요소
+PASS 개체 이름공간 외부 참조 또는 실행 요소
+PASS 개체의 자식 외부 참조 또는 실행 요소
+PASS 본문 object 거절 외부 참조 또는 실행 요소
+통과 35

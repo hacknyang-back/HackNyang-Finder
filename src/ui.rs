@@ -1,5 +1,7 @@
 //! Win32 메시지 루프. 창 콜백과 작업 결과 처리를 분리한다.
 
+#[path = "ui_viewer.rs"]
+mod viewer;
 use crate::{model::*, scan::*};
 use std::{
     cell::RefCell,
@@ -239,6 +241,9 @@ fn controls(h: HWND) {
             (57, "중지"),
             (58, "차이 A"),
             (59, "차이 B"),
+            (60, "그림 비교"),
+            (61, "영상 비교"),
+            (62, "나란히 보기"),
             (10, "파일 찾기"),
             (11, "용량 많이 쓰는 것 보기"),
             (12, "두 폴더 비교"),
@@ -340,6 +345,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         let w = r.right * 96 / dpi;
         let b = r.bottom * 96 / dpi;
         if renew {
+            viewer::close();
             let old = *fonts;
             for (i, x) in fonts.iter_mut().enumerate() {
                 *x = CreateFontW(
@@ -365,7 +371,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                     w!("맑은 고딕"),
                 );
             }
-            for id in 1..=60 {
+            for id in 1..=62 {
                 let a = ctl(h, id);
                 if !a.is_null() {
                     SendMessageW(a, WM_SETFONT, fonts[usize::from(id == 6)] as _, 1);
@@ -384,7 +390,10 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                 MoveWindow(a, scale(x), scale(y), scale(dx.max(1)), scale(dy.max(1)), 1);
             }
         };
-        pos(6, 16, 10, w - 540, 38);
+        pos(6, 16, 10, w - 766, 38);
+        pos(60, w - 748, 8, 104, 34);
+        pos(61, w - 640, 8, 104, 34);
+        pos(62, w - 532, 8, 124, 34);
         pos(44, w - 404, 8, 118, 34);
         pos(45, w - 282, 8, 138, 34);
         pos(14, w - 136, 8, 120, 34);
@@ -399,7 +408,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         pos(3, w - 278, 95, 130, 34);
         pos(4, w - 144, 95, 130, 34);
         let left = if w > 940 { 188 } else { 146 };
-        let right = if w > 1060 { 232 } else { 0 };
+        let right = if w > 1120 { 232 } else { 0 };
         pos(29, 14, 178, left - 8, 31);
         pos(30, 14, 212, left - 8, 31);
         pos(25, 16, 145, left - 8, 28);
@@ -471,6 +480,7 @@ impl App {
         set(self.h, 7, s)
     }
     fn display(&self, p: Arc<Page>) {
+        viewer::close();
         crate::music::stop();
         unsafe {
             let n = p.len();
@@ -545,7 +555,9 @@ impl App {
                         self.busy = false;
                         self.due = None;
                         self.display(Arc::default());
-                        self.status(if self.v.mode == 53 {
+                        self.status(if self.v.mode >= 60 {
+                            "파일 찾기를 눌러 비교할 파일을 다시 선택하세요."
+                        } else if self.v.mode == 53 {
                             "파일 찾기를 눌러 음악을 다시 선택하세요."
                         } else {
                             "입력한 글자로 찾으려면 문서 속 글자 찾기를 누르세요."
@@ -838,7 +850,7 @@ impl App {
                             "음향 지문 꺼짐"
                         },
                     );
-                    if self.v.mode == 53 {
+                    if matches!(self.v.mode, 53 | 61) {
                         self.refresh()
                     }
                 }
@@ -848,9 +860,16 @@ impl App {
                     }
                 }
                 55 | 56 | 58 | 59 => self.status(crate::music::play(&p, id)),
-                48..=50 | 53 => {
+                62 => {
+                    if p.gallery.is_some() {
+                        viewer::open(h, self.fonts[0])
+                    } else {
+                        self.status("그림 비교나 영상 비교를 먼저 하세요.")
+                    }
+                }
+                48..=50 | 53 | 60 | 61 => {
                     self.v.selected.clear();
-                    if id == 49 || id == 53 {
+                    if matches!(id, 49 | 53 | 60 | 61) {
                         let mut indices = selected(h);
                         if indices.is_empty() && p.len() == 2 {
                             indices.extend([0, 1]);
@@ -863,7 +882,9 @@ impl App {
                             }
                         }
                         if self.v.selected.len() != 2 {
-                            self.status(if id == 53 {
+                            self.status(if id >= 60 {
+                                "목록에서 비교할 두 파일을 Ctrl로 선택하세요."
+                            } else if id == 53 {
                                 "목록에서 MP3 두 개를 Ctrl로 선택하세요."
                             } else {
                                 "목록에서 문서 두 개를 Ctrl로 선택하세요."
@@ -1056,7 +1077,12 @@ pub fn run() {
         SetTimer(h, 1, 32, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_KEYDOWN && !(msg.hwnd == ctl(h, 1) && composing(msg.hwnd)) {
+            if viewer::belongs(msg.hwnd) {
+                if msg.message == WM_KEYDOWN && msg.wParam == 27 {
+                    viewer::close();
+                    continue;
+                }
+            } else if msg.message == WM_KEYDOWN && !(msg.hwnd == ctl(h, 1) && composing(msg.hwnd)) {
                 let ctrl = GetKeyState(VK_CONTROL as _) < 0;
                 match msg.wParam {
                     70 if ctrl => {
@@ -1105,56 +1131,58 @@ fn p03_dpi_layout() {
         });
         let mut fonts = [null_mut(); 2];
         for dpi in [96, 120, 144, 192] {
-            let width = 1224 * dpi / 96;
-            let height = 730 * dpi / 96;
-            let h = CreateWindowExW(
-                0,
-                w!("STATIC"),
-                w!("배율 시험"),
-                WS_POPUP,
-                0,
-                0,
-                width,
-                height,
-                null_mut(),
-                null_mut(),
-                GetModuleHandleW(null()),
-                null(),
-            );
-            assert!(!h.is_null());
-            controls(h);
-            for big in [false, true] {
-                layout_at(h, big, &mut fonts, true, dpi);
-                let mut rects = vec![];
-                for id in 1..=60 {
-                    let a = ctl(h, id);
-                    if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
-                        continue;
-                    }
-                    let mut r = RECT::default();
-                    GetWindowRect(a, &mut r);
-                    assert!(
-                        r.left >= 0 && r.right <= width && r.top >= 0 && r.bottom <= height,
-                        "{id} @ {dpi}"
-                    );
-                    for (n, prev) in &rects {
-                        let mut overlap = RECT::default();
-                        assert_eq!(
-                            IntersectRect(&mut overlap, prev, &r),
-                            0,
-                            "{id} overlaps {n} @ {dpi}"
-                        );
-                    }
-                    rects.push((id, r));
-                }
-                assert!(rects.len() >= 40);
-                println!(
-                    "모의 {}% 큰글씨={big} 컨트롤 {}개",
-                    dpi * 100 / 96,
-                    rects.len()
+            for logical in [870, 1061, 1121, 1224] {
+                let width = logical * dpi / 96;
+                let height = 730 * dpi / 96;
+                let h = CreateWindowExW(
+                    0,
+                    w!("STATIC"),
+                    w!("배율 시험"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    null_mut(),
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
                 );
+                assert!(!h.is_null());
+                controls(h);
+                for big in [false, true] {
+                    layout_at(h, big, &mut fonts, true, dpi);
+                    let mut rects = vec![];
+                    for id in 1..=62 {
+                        let a = ctl(h, id);
+                        if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
+                            continue;
+                        }
+                        let mut r = RECT::default();
+                        GetWindowRect(a, &mut r);
+                        assert!(
+                            r.left >= 0 && r.right <= width && r.top >= 0 && r.bottom <= height,
+                            "{id} @ {dpi}"
+                        );
+                        for (n, prev) in &rects {
+                            let mut overlap = RECT::default();
+                            assert_eq!(
+                                IntersectRect(&mut overlap, prev, &r),
+                                0,
+                                "{id} overlaps {n} @ {dpi}"
+                            );
+                        }
+                        rects.push((id, r));
+                    }
+                    assert!(rects.len() >= 40);
+                    println!(
+                        "모의 {}% 너비={logical} 큰글씨={big} 컨트롤 {}개",
+                        dpi * 100 / 96,
+                        rects.len()
+                    );
+                }
+                DestroyWindow(h);
             }
-            DestroyWindow(h);
         }
         for f in fonts {
             DeleteObject(f);

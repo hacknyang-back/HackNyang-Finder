@@ -1,0 +1,10 @@
+
+running 1 test
+INDEXED 100000 318.326 ms
+메모리 색인 직후 {'working': 54906880, 'private': 49549312, 'handles': 95, 'cpu_ms': 328.125, 'read': 0, 'write': 42, 'other': 4048, 'private_ws': 47427584, 'threads': 5, 'children': 0}
+first50 96 p50=32 p95=10570 max=11343 us
+all 96 p50=8047 p95=11491 max=13363 us
+test check::bench ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 1.78s
+

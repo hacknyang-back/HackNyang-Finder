@@ -1,0 +1,34 @@
+﻿Microsoft (R) COFF/PE Dumper Version 14.44.35230.0
+Copyright (C) Microsoft Corporation.  All rights reserved.
+
+
+Dump of file dist\HackNyangFinder.exe
+
+File Type: EXECUTABLE IMAGE
+
+  Image has the following dependencies:
+
+    ole32.dll
+    SHLWAPI.dll
+    WINMM.dll
+    kernel32.dll
+    shell32.dll
+    user32.dll
+    api-ms-win-core-synch-l1-2-0.dll
+    comctl32.dll
+    imm32.dll
+    gdi32.dll
+    bcrypt.dll
+    bcryptprimitives.dll
+    KERNEL32.dll
+    ntdll.dll
+
+  Summary
+
+        2000 .data
+        1000 .fptable
+        5000 .pdata
+       2C000 .rdata
+        1000 .reloc
+        1000 .rsrc
+       D0000 .text

@@ -1,5 +1,11 @@
 fn main() {
-    for path in ["app.manifest", "tools/codec.cmd", "src/music/decode.cpp"] {
+    for path in [
+        "app.manifest",
+        "tools/codec.cmd",
+        "src/music/decode.cpp",
+        "src/visual/image.cpp",
+        "src/visual/video.inc",
+    ] {
         println!("cargo:rerun-if-changed={path}");
     }
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
@@ -14,7 +20,14 @@ fn main() {
         std::env::var("OUT_DIR").unwrap()
     );
     println!("cargo:rustc-link-lib=static=decode");
-    for name in ["mfuuid", "ole32", "shlwapi", "winmm"] {
+    for name in [
+        "windowscodecs",
+        "uuid",
+        "mfuuid",
+        "ole32",
+        "shlwapi",
+        "winmm",
+    ] {
         println!("cargo:rustc-link-lib={name}");
     }
 }

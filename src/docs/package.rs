@@ -1,6 +1,6 @@
 //! ZIP 내용은 메모리에서만 읽는다. 중앙 디렉터리와 로컬 헤더를 교차 확인한다.
 use super::*;
-use quick_xml::{Reader, events::Event};
+use quick_xml::{NsReader, events::Event, name::ResolveResult};
 use std::collections::{BTreeMap, HashSet};
 
 const DAMAGED: &str = "ZIP 구조 손상 또는 미지원";
@@ -140,12 +140,18 @@ fn check_link(key: &str, value: &str) -> Result<()> {
     }
     Ok(())
 }
-fn xml(bytes: &[u8], mut emit: impl FnMut(&str, &str, &Attrs) -> Result<()>) -> Result<()> {
+fn xml(
+    bytes: &[u8],
+    header: bool,
+    mut emit: impl FnMut(&str, &str, &Attrs) -> Result<()>,
+) -> Result<()> {
     let text = std::str::from_utf8(bytes).map_err(|_| "XML 문자 인코딩 미지원")?;
     if text.contains('\0') {
         return Err(XML);
     }
-    let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}'));
+    let mut path = Vec::new();
+    let mut must_end = false;
+    let mut reader = NsReader::from_str(text.trim_start_matches('\u{feff}'));
     reader.config_mut().expand_empty_elements = true;
     let mut depth = 0;
     let mut roots = 0;
@@ -156,7 +162,12 @@ fn xml(bytes: &[u8], mut emit: impl FnMut(&str, &str, &Attrs) -> Result<()>) -> 
         if count > 300000 {
             return Err(LIMIT);
         }
-        match reader.read_event().map_err(|_| XML)? {
+        let (ns, event) = reader.read_resolved_event().map_err(|_| XML)?;
+        if must_end && !matches!(event, Event::End(_)) {
+            return Err(LINK);
+        }
+        must_end = false;
+        match event {
             Event::Start(s) => {
                 if depth == 0 {
                     roots += 1
@@ -166,10 +177,29 @@ fn xml(bytes: &[u8], mut emit: impl FnMut(&str, &str, &Attrs) -> Result<()>) -> 
                     return Err(XML);
                 }
                 let name = tag(s.name().as_ref())?;
+                // 한글 머리말의 배치 호환 설정만 예외로 둔다. 내용·속성·다른 이름공간은 허용하지 않는다.
+                let chain = [
+                    "head",
+                    "compatibleDocument",
+                    "layoutCompatibility",
+                    "object",
+                ];
+                let here = header
+                    && matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()=="http://www.hancom.co.kr/hwpml/2011/head")
+                    && chain
+                        .get(path.len())
+                        .is_some_and(|want| s.local_name().as_ref() == *want)
+                    && path.last().copied().unwrap_or(true);
+                path.push(here);
+                if name == "object" {
+                    if !here || path.len() != 4 || s.attributes().next().is_some() {
+                        return Err(LINK);
+                    }
+                    must_end = true;
+                }
                 if matches!(
                     name.as_str(),
                     "script"
-                        | "object"
                         | "oleobject"
                         | "altchunk"
                         | "include"
@@ -206,6 +236,7 @@ fn xml(bytes: &[u8], mut emit: impl FnMut(&str, &str, &Attrs) -> Result<()>) -> 
                     return Err(XML);
                 }
                 emit("-", &tag(s.name().as_ref())?, &empty)?;
+                path.pop();
                 depth -= 1;
             }
             Event::Text(s) => {
@@ -239,7 +270,7 @@ fn body(data: &[u8], doc: &mut Document, hwpx: bool) -> Result<()> {
     let mut text = false;
     let mut first = true;
     let mut paragraphs = 0;
-    xml(data, |op, name, _| {
+    xml(data, false, |op, name, _| {
         if op == "=" {
             if text {
                 current.push_str(name)
@@ -301,7 +332,7 @@ pub(super) fn parse(data: &[u8], hwpx: bool) -> Result<Document> {
         if k.ends_with(".xml") || k.ends_with(".rels") || k.ends_with(".hpf") || k.ends_with(".rdf")
         {
             let mut spine = false;
-            xml(part, |op, name, a| {
+            xml(part, hwpx && key == "Contents/header.xml", |op, name, a| {
                 if op == "+"
                     && hwpx
                     && let Some(id) = a.get("binaryitemidref")

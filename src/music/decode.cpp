@@ -34,10 +34,14 @@ static DWORD read_pcm(const Media& media,const BYTE *src,DWORD bytes,short *out,
     TRY(media.stream(stream.Get(),&input));
     ComPtr<IMFAttributes> properties;
     TRY(input.As(&properties));
-    TRY(properties->SetString(MF_BYTESTREAM_CONTENT_TYPE,L"audio/mpeg"));
+    TRY(properties->SetString(MF_BYTESTREAM_CONTENT_TYPE,rate?L"audio/mpeg":L"video/mp4"));
     ComPtr<IMFSourceReader> reader;
     TRY(media.reader(input.Get(),nullptr,&reader));
     constexpr DWORD audio=static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+    if(!rate){
+        TRY(reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS),FALSE));
+        TRY(reader->SetStreamSelection(audio,TRUE));
+    }
     ComPtr<IMFMediaType> want,type;
     TRY(media.type(&want));
     TRY(want->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio));
@@ -51,6 +55,7 @@ static DWORD read_pcm(const Media& media,const BYTE *src,DWORD bytes,short *out,
     TRY(type->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE,&bits));
     TRY(type->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND,&hz));
     TRY(type->GetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,&stride));
+    if(!rate)rate=hz;
     if(format!=MFAudioFormat_PCM || bits!=16 || (channels!=1 && channels!=2)
        || stride!=2*channels || hz!=rate || rate<32000 || rate>48000)return 0;
     DWORD used=0,phase=0;
@@ -97,3 +102,6 @@ extern "C" DWORD finder_decode(const BYTE *src,DWORD bytes,short *out,DWORD capa
     CoUninitialize();
     return n;
 }
+#ifdef FINDER_VIDEO
+#include "../visual/video.inc"
+#endif

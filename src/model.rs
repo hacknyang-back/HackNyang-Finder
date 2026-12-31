@@ -54,6 +54,7 @@ pub struct Line {
 
 #[derive(Default)]
 pub struct Page {
+    pub gallery: Option<crate::visual::Gallery>,
     pub preview: Option<crate::music::Preview>,
     pub order: Vec<usize>,
     pub rows: Arc<Rows>,
@@ -147,6 +148,9 @@ pub struct View {
 }
 
 pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
+    if matches!(v.mode, 60 | 61) {
+        return crate::visual::render(rows, v, c);
+    }
     if v.mode == 53 {
         return crate::music::render(rows, v, c);
     }

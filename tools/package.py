@@ -5,9 +5,11 @@ p=Path
 import tomllib
 version=tomllib.loads(p('Cargo.toml').read_text())['package']['version']
 out=p('dist/B2') if version=='0.1.0-preview.2' else p('dist/C2') if version=='0.2.0-preview.2' else p('dist')
+if '--without-video' in sys.argv:out=p('dist/NoVideo')
 out.mkdir(parents=True,exist_ok=True)
 exe='HackNyangFinder.exe'
 archive=f'HackNyangFinder-{version}-windows-x64.zip'
+if '--without-video' in sys.argv:archive=archive.replace('.zip','-no-video.zip')
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
 def line(f,name):return f'{digest(f)}  {name}\n'
 src=p('target/release')/exe
@@ -20,6 +22,10 @@ lib=p(subprocess.check_output(['rustc','--print','sysroot'],text=True).strip())/
 names=['LICENSE','NOTICE.txt','시작하기.md','Rust-COPYRIGHT-library.html']
 for f,n in zip([p('LICENSE'),p('NOTICE.txt'),p('START.md'),lib],names):
     shutil.copyfile(f,out/n)
+if '--without-video' in sys.argv:
+    guide=out/'시작하기.md'
+    content=guide.read_text(encoding='utf8').replace('-windows-x64.zip','-windows-x64-no-video.zip')
+    guide.write_text(content.replace('Windows x64 · 읽기 전용','Windows x64 · 영상 제외판 · 읽기 전용'),encoding='utf8')
 with zipfile.ZipFile(out/archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for n in [exe]+names:z.write(out/n,n)
     z.writestr('SHA256SUMS.txt',line(src,exe))

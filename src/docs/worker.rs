@@ -101,15 +101,16 @@ impl Drop for Job {
         }
     }
 }
-fn restrict(child: &Child) -> Result<Job> {
+fn restrict(child: &Child, visual: bool) -> Result<Job> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_PROCESS_MEMORY
         | JOB_OBJECT_LIMIT_PROCESS_TIME
         | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    limits.BasicLimitInformation.PerProcessUserTimeLimit = 30_000_000;
-    limits.ProcessMemoryLimit = 192 << 20;
+    limits.BasicLimitInformation.PerProcessUserTimeLimit =
+        if visual { 100_000_000 } else { 30_000_000 };
+    limits.ProcessMemoryLimit = if visual { 384 << 20 } else { 192 << 20 };
     unsafe {
         let job = Job(CreateJobObjectW(null(), null()));
         if job.0.is_null()
@@ -175,7 +176,8 @@ pub(crate) fn run(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "분석기 시작 실패")?;
-    let _job = match restrict(&child) {
+    let visual = action == "--visual";
+    let _job = match restrict(&child, visual) {
         Ok(job) => job,
         Err(e) => {
             let _ = child.kill();
@@ -195,7 +197,7 @@ pub(crate) fn run(
     });
     let start = Instant::now();
     let result = loop {
-        if start.elapsed() > Duration::from_secs(6)
+        if start.elapsed() > Duration::from_secs(if visual { 16 } else { 6 })
             || c.stop.load(std::sync::atomic::Ordering::Relaxed)
         {
             let _ = child.kill();

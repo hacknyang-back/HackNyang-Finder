@@ -8,6 +8,7 @@ mod query;
 mod scan;
 mod space;
 mod ui;
+mod visual;
 
 #[cfg(test)]
 mod check;
@@ -17,6 +18,10 @@ mod vault;
 fn main() {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next().unwrap_or_default();
+    if arg == "--visual" {
+        visual::child(&args.next().unwrap_or_default().to_string_lossy());
+        return;
+    }
     if arg == "--read-mp3" {
         music::child();
         return;

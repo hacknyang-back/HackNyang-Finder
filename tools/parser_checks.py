@@ -57,5 +57,11 @@ b=bytearray(archive(hwpx()));b[30+8]^=1
 check("ZIP 검사값",b,"검사값")
 b=bytearray(archive(hwpx()));b[30]^=1
 check("ZIP 헤더 불일치",b,"구조")
+header='Contents/header.xml'
+template='<q:head xmlns:q="http://www.hancom.co.kr/hwpml/2011/head"><q:compatibleDocument><q:layoutCompatibility>{}</q:layoutCompatibility></q:compatibleDocument></q:head>'
+bad('머리말 배치 호환',header,template.format('<q:object/>'),None)
+for name,t in [('개체 속성','<q:object href="https://example.invalid"/>'),('개체 내용','<q:object>data</q:object>'),('개체 이름공간','<object/>'),('개체의 자식','<q:object><q:script/></q:object>')]:
+    bad(name,header,template.format(t),'외부')
+bad('본문 object 거절',xml,template.format('<q:object/>'),'외부')
 print("통과",total)
 
