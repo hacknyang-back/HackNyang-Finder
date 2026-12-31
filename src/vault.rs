@@ -520,3 +520,59 @@ fn d06_revalidate_before_transfer() -> Result<()> {
     absent(&t.root.join(TEMP))
 }
 
+#[test]
+fn s04_denied() -> Result<()> {
+    let root=crate::check::sandbox();
+    let dir=root.join("restricted");
+    unsafe {
+        let mut sd=null_mut();
+        win(ConvertStringSecurityDescriptorToSecurityDescriptorW(w!("D:P(D;;0x1;;;OW)(A;;FA;;;OW)"),1,&mut sd,null_mut()))?;
+        let sa=SECURITY_ATTRIBUTES{nLength:size_of::<SECURITY_ATTRIBUTES>() as _,lpSecurityDescriptor:sd,bInheritHandle:0};
+        let ok=win(CreateDirectoryW(wide(&dir).as_ptr(),&sa));
+        LocalFree(sd);
+        ok?;
+    }
+    let (_,report)=collect(&vec![(root,Role::Target)]);
+    fs::remove_dir(&dir)?;
+    assert_eq!(report.issues.get("접근 거부"),Some(&1),"{}",report.summary());
+    Ok(())
+}
+
+#[test]
+fn r06_reject_redirect() -> Result<()> {
+    let mut t=Trial::new()?;
+    let work=t.root.join("work");
+    assert!(fs::rename(&work,t.root.join("detached")).is_err());
+    // 부모 ID가 달라졌다는 관측값을 주입해 실행 직전에 한 번 더 검사한다.
+    let d=t.dirs.iter_mut().find(|(p,_,_)|p==&work).unwrap();
+    d.1.1[0]^=1;
+    assert!(t.move_one(false,&Control::default()).is_err());
+    assert_eq!(fs::read(t.root.join(SOURCE))?,DATA);
+    absent(&t.root.join(DEST))
+}
+
+
+#[test]
+fn r06_junction_after_review() -> Result<()> {
+    let mut t=Trial::new()?;
+    let work=t.root.join("work");
+    let outside=t.root.join("unused");
+    fs::create_dir(&outside)?;
+    // 시험에서만 이름 변경 차단이 사라진 상황을 만든다. 검증용 원래 핸들과 ID는 유지한다.
+    let pinned=t.dirs.iter_mut().find(|(p,_,_)|p==&work).unwrap();
+    pinned.2=open(&work,false)?;
+    fs::rename(&work,t.root.join("preserved"))?;
+    let status=std::process::Command::new("python").args(["-I","-c",
+        "import _winapi,sys;_winapi.CreateJunction(sys.argv[1],sys.argv[2])"])
+        .arg(show(&outside)).arg(show(&work)).status()?;
+    assert!(status.success());
+    assert!(fs::symlink_metadata(&work)?.file_type().is_symlink() || check_dirs(&work).is_err());
+    assert!(t.parents().is_err());
+    assert!(t.move_one(false,&Control::default()).is_err());
+    assert_eq!(fs::read(t.root.join("preserved/copy.txt"))?,DATA);
+    assert_eq!(fs::read_dir(outside)?.count(),0);
+    absent(&t.root.join(DEST))?;
+    fs::remove_dir(&work)?;
+    Ok(())
+}
+

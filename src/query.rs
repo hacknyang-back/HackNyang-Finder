@@ -90,7 +90,7 @@ impl Query {
             }
             else {
                 let key = initials(p);
-                let cho = key.chars().all(| c | INITIALS.contains(c));
+                let cho = !p.is_empty() && p.chars().all(|c| INITIALS.contains(c) || ('ᄀ'..='ᄒ').contains(&c));
                 Term::Name(if cho { key } else { p.into() }, cho)
             };
             q.0.push((neg, t))
@@ -146,15 +146,16 @@ pub fn decode(b: &[u8]) -> Result<String, &'static str> {
     Ok(text)
 }
 
-// 후속 문서 비교와 본문 검색이 공유할 경계. 프리뷰에는 파서를 연결하지 않는다.
-#[allow(dead_code)]
-pub trait DocumentExtractor {
-    fn blocks(&self, source: &mut dyn std::io::Read) -> std::io::Result<Vec<String>>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn s01_composed_text_is_literal() {
+        let r=Entry::new(r"C:\교재\도커.txt".into(),Default::default(),Default::default());
+        for (input,found) in [("ㄷ",true),("도",true),("돜",false),("도커",true),("다카",false),("ㄷㅋ",true)]{
+            assert_eq!(Query::parse(input).unwrap().matches(&r),found,"{input}")
+        }
+    }
     #[test]
     fn s01_s02() {
         let r = Entry::new(r"C:\강의 자료\도커 Windows Server 😺.HWP".into(), Default::default(), Default::default());

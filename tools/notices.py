@@ -1,0 +1,26 @@
+"""Windows 대상에 실제 링크되는 패키지의 고지를 설치된 소스와 대조한다."""
+from pathlib import Path
+import tomllib,subprocess,json
+def cargo(*args):
+    return subprocess.check_output(['cargo',*args,'--offline','--locked'],encoding='utf8')
+data=json.loads(cargo('metadata','--format-version=1','--filter-platform=x86_64-pc-windows-msvc'))
+used=set(cargo('tree','--prefix','none','--format','{p}','--target','x86_64-pc-windows-msvc').splitlines())
+notes=["""검색냥 HackNyang Finder 0.2.0-preview.1
+자체 코드에 Apache-2.0을 적용합니다. LICENSE를 참고하세요.
+본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+HWP 레코드 해석 코드는 이 프로젝트에서 작성했습니다. 복합 파일 읽기는 아래 cfb를 사용합니다.
+Rust 1.100.1 표준 라이브러리의 고지는 Rust-COPYRIGHT-library.html에 있습니다.
+MSVC 14.44 런타임을 정적으로 연결했습니다. 시스템 DLL과 맑은 고딕은 동봉하지 않습니다.
+Windows 대상의 외부 패키지는 각 패키지가 허용하는 MIT 조건으로 사용합니다. 아래는 버전, 출처와 원문입니다."""] 
+for item in data['packages']:
+    name=item['name']+' v'+item['version']
+    if not item['source'] or name not in used:continue
+    assert 'MIT' in item['license']
+    base=Path(item['manifest_path']).parent
+    path=next(p for p in ['LICENSE-MIT','LICENSE-MIT.md','LICENSE','LICENSE.md'] if (base/p).is_file())
+    contents=(base/path).read_text(encoding='utf8')
+    assert 'permission is hereby granted' in contents.lower()
+    notes.append(name+'\n'+(item['repository'] or 'https://crates.io/crates/'+item['name'])+'\n'+contents)
+    print(name)
+assert len(notes)==15
+Path('NOTICE.txt').write_text('\n\n'.join(notes),encoding='utf8')

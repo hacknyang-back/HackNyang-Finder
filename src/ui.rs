@@ -136,6 +136,25 @@ fn selected(h: HWND) -> Vec<usize> {
     }
 }
 
+fn composing(h: HWND) -> bool {
+    use windows_sys::Win32::UI::Input::Ime::*;
+    unsafe {
+        let ctx = ImmGetContext(h);
+        if ctx.is_null() { return false }
+        let active = ImmGetCompositionStringW(ctx, GCS_COMPSTR, null_mut(), 0) > 0;
+        ImmReleaseContext(h, ctx);
+        active
+    }
+}
+
+unsafe extern "system" fn on_edit(h: HWND, m: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
+    let result = unsafe { DefSubclassProc(h, m, w, l) };
+    if matches!(m, WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION) {
+        post(1, 0);
+    }
+    result
+}
+
 fn controls(h: HWND) {
     unsafe {
         for (id, title) in [
@@ -144,6 +163,7 @@ fn controls(h: HWND) {
         (13, "똑같은 파일 찾기"), (31, "정리 계획 보기"), (32, "남길 파일 지정"), (33, "그룹 제외"), (34, "선택만 비교"), (35, "두 볼륨에 보존"), (36, ""),
         (37, "왜 같나요?"), (38, "결과 복사"), (39, "이 폴더 보호"), (40, "내역과 복원"), (41, "규칙 초기화"), (42, "백업 후보"), (43, "목표 용량"), (44,
         "범위 기억"), (45, "기억한 범위"), (46, "보관 위치…"), (47, "같은 볼륨"),
+        (48, "문서 속 글자 찾기"), (49, "문서 비교"), (50, "관련 버전"), (51, "공백 완화 꺼짐"), (52, "상세 보기"),
         (10, "파일 찾기"), (11, "용량 많이 쓰는 것 보기"), (12, "두 폴더 비교"), (29, "보호 추가"), (30, "제외 추가"), (14, "글씨 크게"), (15, "다시 검사"),
         (16, "일시 정지"), (17, "취소"), (18, "조용히 검사"), (19, "범위 비우기"),
         (20, "경로 복사"), (21, "폴더에서 보기"), (22, "평문 찾기"), (23, "저장"), (24, "불러오기"), (25, "선택 범위"), (26, "상세 정보"), (27, "이름 · 조건"),
@@ -171,15 +191,19 @@ fn controls(h: HWND) {
         SendMessageW(ctl(h, 1), EM_SETCUEBANNER, 1, w!("예)  ㄷㅋ   또는   ext:pdf,hwp  -백업") as _);
         SendMessageW(ctl(h, 2), EM_SETCUEBANNER, 1, w!("폴더를 고른 뒤 범위에 추가하세요") as _);
         SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
+        SetWindowSubclass(ctl(h, 1), Some(on_edit), 1, 0);
         DragAcceptFiles(h, 1);
     }
 }
 
 fn layout(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool) {
+    layout_at(h, big, fonts, renew, unsafe { GetDpiForWindow(h) } as i32)
+}
+
+fn layout_at(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool, dpi: i32) {
     unsafe {
         let mut r = RECT::default();
         GetClientRect(h, &mut r);
-        let dpi = GetDpiForWindow(h) as i32;
         let scale = | v: i32 | v * dpi / 96;
         let w = r.right * 96 / dpi;
         let b = r.bottom * 96 / dpi;
@@ -235,11 +259,16 @@ fn layout(h: HWND, big: bool, fonts: &mut[HFONT; 2], renew: bool) {
         let right = if w > 1060 { 232 } else { 0 };
         pos(29, 14, 178, left - 8, 31);
         pos(30, 14, 212, left - 8, 31);
-        pos(25, 16, 145, left, 28);
+        pos(25, 16, 145, left - 8, 28);
         pos(8, 14, 248, left - 8, b - 556);
         pos(26, w - right, 145, right - 12, 28);
         pos(9, w - right, 176, right - 14, b - 341);
-        pos(5, left + 14, 186, w - left - right - 24, b - 350);
+        pos(5, left + 14, 225, w - left - right - 24, b - 389);
+        let mut dx=left+14;
+        for (id,len) in [(48,171),(49,112),(50,108),(51,157),(52,105)]{
+            pos(id,dx,184,len,34);
+            dx+=len+4;
+        }
         pos(13, left + 489, 140, 184, 38);
         let bw = (w - 28) / 8;
         for (i, id) in [32, 33, 34, 35, 36, 31, 37, 41].into_iter().enumerate() {
@@ -320,6 +349,15 @@ impl App {
             let picked = || selected(h).first().and_then(|&i| p.line(i)).and_then(|l| p.file(&l));
             match id {
                 1 => {
+                    if self.v.mode>=48{
+                        self.j.filter.cancel();
+                        self.j.view_id+=1;
+                        self.busy=false;
+                        self.due=None;
+                        self.display(Arc::default());
+                        self.status("입력한 글자로 찾으려면 문서 속 글자 찾기를 누르세요.");
+                        return
+                    }
                     self.v.text = get(h, 1).to_string_lossy().into();
                     self.v.content.clear();
                     self.j.filter.cancel();
@@ -353,6 +391,7 @@ impl App {
                 10..=13 | 31 => {
                     self.v.text = get(h, 1).to_string_lossy().into();
                     self.v.content.clear();
+                    if self.v.mode>=48 {self.v.selected.clear()}
                     self.v.mode = id;
                     self.v.target = if id == 31 {
                         get(h, 36).to_string_lossy().trim().to_owned()
@@ -461,7 +500,7 @@ impl App {
                 },
                 36 if self.v.mode == 31 => { self.command(31, 0) },
                 37 => {
-                    MessageBoxW(h, w!("크기와 SHA-256을 확인하고 주 데이터를 처음부터 끝까지 대조합니다.\n추가 스트림, 권한, 시간, 위치, 소유권과 보존 가치는 일치 판정에 포함되지 않습니다.\n일치본 미발견은 현재 검사한 범위에만 해당합니다."),
+                    MessageBoxW(h, w!("크기와 SHA-256을 확인하고 주 데이터를 처음부터 끝까지 대조합니다.\n추가 스트림, 권한, 시간, 위치, 소유권과 보존 가치는 일치 판정에 포함되지 않습니다.\n일치본 미발견은 현재 검사한 범위에만 해당합니다.\n\n문서 비교는 본문과 표 경계를 따로 대조하며 정리 대상을 만들지 않습니다.\n본 제품은 한글과컴퓨터의 한글 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다."),
                     w!("왜 같은 파일인가요?"), MB_OK);
                 },
                 38 => {
@@ -507,6 +546,36 @@ impl App {
                 45 => {
                     self.v.roots = self.saved_roots.clone();
                     self.start()
+                },
+                48..=50 => {
+                    self.v.selected.clear();
+                    if id==49 {
+                        let mut indices=selected(h);
+                        if indices.is_empty() && p.len()==2 { indices.extend([0,1]); }
+                        for index in indices {
+                            if let Some(l)=p.line(index) && let Some(r)=p.file(&l) {
+                                self.v.selected.insert(r.path.clone());
+                            }
+                        }
+                        if self.v.selected.len()!=2 {
+                            self.status("목록에서 문서 두 개를 Ctrl로 선택하세요.");
+                            return
+                        }
+                    }
+                    self.v.content=get(h,1).to_string_lossy().into_owned();
+                    self.v.text.clear();
+                    self.v.mode=id;
+                    self.v.col=-1;
+                    self.refresh()
+                },
+                51 => {
+                    self.v.relax=!self.v.relax;
+                    set(h,51,if self.v.relax{"공백 완화 켜짐"}else{"공백 완화 꺼짐"});
+                    if self.v.mode==49{self.refresh()}
+                },
+                52 => {
+                    let detail=selected(h).first().map(|&i|p.detail(i)).unwrap_or_else(||p.note.clone());
+                    MessageBoxW(h,wide(detail.chars().take(850).collect::<String>()).as_ptr(),w!("상세 정보"),MB_OK);
                 },
                 46 => if let Some(raw) = choose(h) {
                     match local(&PathBuf::from(raw)) {
@@ -590,8 +659,8 @@ pub fn run() {
             IDC_ARROW), hbrBackground: (COLOR_BTNFACE + 1) as _,..Default::default()
         };
         RegisterClassW(&wc);
-        let h = CreateWindowExW(0, wc.lpszClassName, w!("검색냥  ·  파일 찾기와 정리 미리보기   0.1.0-preview.1"), WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1240, 770, null_mut(), null_mut(), instance, null());
+        let h = CreateWindowExW(0, wc.lpszClassName, wide(format!("검색냥  ·  파일 찾기와 정리 미리보기   {}", env!("CARGO_PKG_VERSION"))).as_ptr(), WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1240 * GetDpiForSystem() as i32 / 96, 770 * GetDpiForSystem() as i32 / 96, null_mut(), null_mut(), instance, null());
         if h.is_null() { return }
         controls(h);
         let mut app = App {
@@ -605,14 +674,14 @@ pub fn run() {
         SetTimer(h, 1, 32, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_KEYDOWN {
+            if msg.message == WM_KEYDOWN && !(msg.hwnd == ctl(h, 1) && composing(msg.hwnd)) {
                 let ctrl = GetKeyState(VK_CONTROL as _) < 0;
                 match msg.wParam {
                     70 if ctrl => { SetFocus(ctl(h, 1)); continue },
                     67 if ctrl && GetKeyState(VK_SHIFT as _) < 0 => { app.command(20, 0); continue },
                     27 => { app.command(17, 0); continue },
                     13 => {
-                        if GetFocus() == ctl(h, 1) { app.command(10, 0) } continue
+                        if GetFocus() == ctl(h, 1) { app.command(if app.v.mode==48{48}else{10}, 0) } continue
                     },
                     9 => if IsDialogMessageW(h, &msg) != 0 { continue },
                     _ => ()
@@ -627,3 +696,42 @@ pub fn run() {
         CoUninitialize();
     }
 }
+#[cfg(test)]
+#[test]
+fn p03_dpi_layout() {
+    unsafe {
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX{
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _, dwICC: ICC_LISTVIEW_CLASSES
+        });
+        let mut fonts = [null_mut();2];
+        for dpi in [96,120,144,192] {
+            let width = 1224*dpi/96;
+            let height = 730*dpi/96;
+            let h=CreateWindowExW(0,w!("STATIC"),w!("배율 시험"),WS_POPUP,0,0,width,height,
+                null_mut(),null_mut(),GetModuleHandleW(null()),null());
+            assert!(!h.is_null());
+            controls(h);
+            for big in [false,true] {
+                layout_at(h,big,&mut fonts,true,dpi);
+                let mut rects=vec![];
+                for id in 1..=60 {
+                    let a=ctl(h,id);
+                    if a.is_null() || GetWindowLongW(a,GWL_STYLE) as u32 & WS_VISIBLE==0 {continue}
+                    let mut r=RECT::default();
+                    GetWindowRect(a,&mut r);
+                    assert!(r.left>=0 && r.right<=width && r.top>=0 && r.bottom<=height,"{id} @ {dpi}");
+                    for (n,prev) in &rects {
+                        let mut overlap=RECT::default();
+                        assert_eq!(IntersectRect(&mut overlap,prev,&r),0,"{id} overlaps {n} @ {dpi}");
+                    }
+                    rects.push((id,r));
+                }
+                assert!(rects.len()>=40);
+                println!("모의 {}% 큰글씨={big} 컨트롤 {}개",dpi*100/96,rects.len());
+            }
+            DestroyWindow(h);
+        }
+        for f in fonts {DeleteObject(f);}
+    }
+}
+

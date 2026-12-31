@@ -2,10 +2,12 @@
 from pathlib import Path
 import hashlib,subprocess,tempfile,zipfile,shutil,sys
 p=Path
-out=p('dist')
-out.mkdir(exist_ok=True)
+import tomllib
+version=tomllib.loads(p('Cargo.toml').read_text())['package']['version']
+out=p('dist/B2') if version=='0.1.0-preview.2' else p('dist')
+out.mkdir(parents=True,exist_ok=True)
 exe='HackNyangFinder.exe'
-archive='HackNyangFinder-0.1.0-preview.1-windows-x64.zip'
+archive=f'HackNyangFinder-{version}-windows-x64.zip'
 def digest(f):return hashlib.sha256(f.read_bytes()).hexdigest()
 def line(f,name):return f'{digest(f)}  {name}\n'
 src=p('target/release')/exe
@@ -22,7 +24,8 @@ with zipfile.ZipFile(out/archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for n in [exe]+names:z.write(out/n,n)
     z.writestr('SHA256SUMS.txt',line(src,exe))
 s=line(src,exe)+line(out/archive,archive)
-if (out/'A'/exe).is_file():s+=line(out/'A'/exe,'A/'+exe)
+for stage in ('A','B2'):
+    if (out/stage/exe).is_file():s+=line(out/stage/exe,stage+'/'+exe)
 (out/'SHA256SUMS.txt').write_text(s,encoding='ascii')
 print(s,src.stat().st_size,(out/archive).stat().st_size)
 with zipfile.ZipFile(out/archive) as z:

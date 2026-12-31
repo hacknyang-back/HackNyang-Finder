@@ -98,10 +98,12 @@ pub struct View {
     pub destination: Option<PathBuf>,
     pub target: String,
     pub two: bool,
+    pub relax: bool,
     pub content: String
 }
 
 pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
+    if (48..=50).contains(&v.mode){return crate::docs::render(rows,report,v,c)}
     let q = Query::parse(&v.text)?;
     let mut found = vec![];
     let mut issues = report.clone();

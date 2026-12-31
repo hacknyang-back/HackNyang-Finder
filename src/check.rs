@@ -182,3 +182,23 @@ fn d03_writer_and_replacement() {
     assert!(rows[0].reader().is_err());
 }
 
+#[test]
+fn s03_delete_resync() {
+    let root=sandbox();
+    let roots=vec![(root.clone(),Role::Target)];
+    let path=root.join("임시.txt");
+    fs::write(&path,"삭제 시험").unwrap();
+    let mut previous=None;
+    scan(&roots,&Control::default(),|batch,_|{
+        if let Some(r)=batch.first(){
+            previous=Some(r.clone());
+            fs::remove_file(&path).unwrap();
+        }
+    });
+    assert!(previous.unwrap().reader().is_err());
+    // 알림을 저장하지 않고 새 스냅샷으로 재구성한다.
+    assert!(collect(&roots).0.is_empty());
+    for i in 0..30 {fs::write(root.join(format!("{i}.txt")),"y").unwrap();}
+    assert_eq!(collect(&roots).0.len(),30);
+}
+

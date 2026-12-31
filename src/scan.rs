@@ -154,10 +154,13 @@ impl Entry {
         if meta(&f)? != self.meta { return Err(io::Error::other("파일 변경")) }
         Ok(f)
     }
+    pub fn sensitive(&self) -> bool {
+        self.key.contains("chat") || self.key.contains("대화") || self.key.contains("비밀") || self.key.contains("secret") || self.key.contains("token") || self.key.contains("password") || self.key.contains("credential") || self.key.contains("비밀번호") || self.key.contains("key") || self.key.contains("인증") || self.key.contains("profile") || self.key.contains("cookie") || self.key.contains("history") || self.key.contains("wallet") || self.key.contains("login") || self.key.contains("private") || managed(&self.path)
+    }
     pub fn plain(&self, needle: &str, c: &Control) -> Result<bool,
     &'static str > {
         if !matches!(self.ext.as_str(), "txt" | "md" | "rs" | "py" | "c" | "cpp" | "h" | "java" | "js" | "ts" | "css" | "html" | "csv" | "log" | "go") ||
-        self.key.contains("chat") || self.key.contains("대화") || self.key.contains("비밀") || self.key.contains("secret") || self.key.contains("token") || self.key.contains("password") || self.key.contains("credential") || self.key.contains("비밀번호") || self.key.contains("key") || self.key.contains("인증") || self.key.contains("profile") || self.key.contains("cookie") || self.key.contains("history") || self.key.contains("wallet") || self.key.contains("login") || self.key.contains("private") || managed(&self.path) {
+        self.sensitive() {
             return Err("평문 제외")
         }
         if self.meta.size > 8 << 20 { return Err("평문 8MiB 초과") }
