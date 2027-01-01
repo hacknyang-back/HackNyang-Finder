@@ -160,6 +160,7 @@ def busy(exe,root):
     assert before==snapshot(root)
 
 def endurance(exe,seconds,large=False):
+    capture_error=None
     if large:
         photos=Path(Path('lab/photos32').read_text().strip())
         assert photos.parent==Path('lab').resolve() and photos.name.startswith('photos32-')
@@ -236,7 +237,13 @@ def endurance(exe,seconds,large=False):
                 print('대량',round(now-t,2),round(gap,2),msg,resources(),flush=True)
                 if '축소 해독' in msg:
                     print('대량 완료 초',round(now-start_scan,3),msg,flush=True)
-                    g.snap('photos32')
+                    # 캡처 실패를 그대로 남기되 타이머와 원본 대조까지 중단시키지 않는다.
+                    try:
+                        g.snap('photos32')
+                        print('대량 캡처 성공',flush=True)
+                    except (AssertionError,OSError) as exc:
+                        capture_error=exc
+                        print('대량 캡처 실패',type(exc).__name__,flush=True)
                     break
                 if now-t>=seconds-90:
                     g.click(17)
@@ -261,7 +268,9 @@ def endurance(exe,seconds,large=False):
         close()
     assert before==snapshot(root)
     if large:assert snapshot(photos)==reference
-    print('원본 변동 0')
+    print('원본 변동 0 · 총 관찰 초',round(time.monotonic()-t,2),flush=True)
+    if capture_error is not None:
+        raise AssertionError('관측·무결성 대조 완료, 별도 화면 캡처 실패') from capture_error
 
 if __name__=='__main__':
     os.environ['FINDER_EVIDENCE_ROOT']='lab/results/08'
