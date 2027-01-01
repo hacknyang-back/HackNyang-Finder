@@ -137,17 +137,28 @@ fn choose(h: HWND) -> Option<OsString> {
     unsafe {
         let bi = BROWSEINFOW {
             hwndOwner: h,
-            lpszTitle: w!("검사할 로컬 폴더를 선택하세요"),
+            lpszTitle: if get(h, 119).to_string_lossy().starts_with("서랍 도구") {
+                w!("새 판을 만들 상위 폴더를 고르세요. 검사 범위 밖이어야 합니다.")
+            } else {
+                w!("검사할 로컬 폴더를 선택하세요")
+            },
             ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
             ..Default::default()
         };
+        let init = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
         let item = SHBrowseForFolderW(&bi);
         if item.is_null() {
+            if init >= 0 {
+                CoUninitialize();
+            }
             return None;
         }
         let mut buf = vec![0; 32768];
         let ok = SHGetPathFromIDListEx(item, buf.as_mut_ptr(), 32768, 0);
         CoTaskMemFree(item.cast());
+        if init >= 0 {
+            CoUninitialize();
+        }
         (ok != 0)
             .then(|| OsString::from_wide(&buf[..buf.iter().position(|&n| n == 0).unwrap_or(0)]))
     }
@@ -221,6 +232,11 @@ unsafe extern "system" fn on_edit(
 }
 
 fn controls(h: HWND) {
+    create_controls(h, None);
+    #[cfg(test)]
+    create_controls(h, Some(std::ptr::null_mut()));
+}
+fn create_controls(h: HWND, extra: Option<HFONT>) {
     unsafe {
         for (id, title) in [
             (1, ""),
@@ -330,6 +346,10 @@ fn controls(h: HWND) {
             (164, ""),
             (168, ""),
         ] {
+            let home = matches!(id,1..=10|14..=19|22..=30|44|45|48|52|63|117..=119);
+            if home == extra.is_some() {
+                continue;
+            }
             let (class, style, ex) = match id {
                 65 | 164 => (
                     w!("COMBOBOX"),
@@ -350,11 +370,11 @@ fn controls(h: HWND) {
                 6 | 7 | 25..=28 | 43 => (w!("STATIC"), 0, 0),
                 _ => (w!("BUTTON"), 0, 0),
             };
-            CreateWindowExW(
+            let control = CreateWindowExW(
                 ex,
                 class,
                 wide(title).as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | style,
+                WS_CHILD | WS_TABSTOP | style,
                 0,
                 0,
                 4,
@@ -364,6 +384,20 @@ fn controls(h: HWND) {
                 null_mut(),
                 null(),
             );
+            if let Some(font) = extra {
+                SendMessageW(control, WM_SETFONT, font as _, 0);
+            }
+        }
+        if extra.is_some() {
+            SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
+            SendMessageW(
+                ctl(h, 168),
+                EM_SETCUEBANNER,
+                1,
+                w!("서랍 이름 · 날짜 · 행사") as _,
+            );
+            SendMessageW(ctl(h, 64), EM_SETCUEBANNER, 1, w!("모음 이름 입력") as _);
+            return;
         }
         let list = ctl(h, 5);
         SendMessageW(
@@ -397,14 +431,6 @@ fn controls(h: HWND) {
             1,
             w!("폴더를 고른 뒤 범위에 추가하세요") as _,
         );
-        SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
-        SendMessageW(
-            ctl(h, 168),
-            EM_SETCUEBANNER,
-            1,
-            w!("서랍 이름 · 날짜 · 행사") as _,
-        );
-        SendMessageW(ctl(h, 64), EM_SETCUEBANNER, 1, w!("모음 이름 입력") as _);
         SetWindowSubclass(ctl(h, 1), Some(on_edit), 1, 0);
         DragAcceptFiles(h, 1);
     }
@@ -738,8 +764,8 @@ impl App {
             {
                 SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, &clear as *const _ as _);
             }
-            SendMessageW(list, LVM_SETITEMCOUNT, n, 0);
-            InvalidateRect(list, null(), 1);
+            SendMessageW(list, LVM_SETITEMCOUNT, n, LVSICF_NOINVALIDATEALL as _);
+            InvalidateRect(list, null(), 0);
         }
     }
     fn start(&mut self) {
@@ -803,6 +829,9 @@ impl App {
     fn command(&mut self, id: u16, arg: i32) {
         unsafe {
             let h = self.h;
+            if matches!(id,4|15|29|30|45|63..=89|111..=119|131..=168) && ctl(h, 64).is_null() {
+                create_controls(h, Some(self.fonts[0]));
+            }
             let p = PAGE.with_borrow(Arc::clone);
             let picked = || {
                 selected(h)
@@ -842,7 +871,7 @@ impl App {
                 3 => {
                     if let Some(s) = choose(h) {
                         SetWindowTextW(ctl(h, 2), wide(s).as_ptr());
-                        self.status("경로를 확인하고 범위에 추가하세요.")
+                        self.status(if self.drawer.open{"목적지를 확인하고 학생용 또는 일반 준비를 누르세요."}else{"경로를 확인하고 범위에 추가하세요."})
                     }
                 }
                 4 | 29 | 30 => {
@@ -1363,7 +1392,12 @@ impl App {
         if progress {
             self.progress = Instant::now();
         }
-        if progress && self.busy && self.j.done && !self.j.scan.pause.load(Ordering::Relaxed) {
+        if progress
+            && self.busy
+            && self.j.filter.bytes.load(Ordering::Relaxed) > 0
+            && self.j.done
+            && !self.j.scan.pause.load(Ordering::Relaxed)
+        {
             self.status(&format!(
                 "검사 중 · 발견 {}개 · {} 읽음 · {}",
                 self.j.rows.len(),
@@ -1371,7 +1405,14 @@ impl App {
                 self.j.report.summary()
             ));
         }
-        if progress && self.j.analysing && !self.busy && !self.j.scan.pause.load(Ordering::Relaxed)
+        if progress
+            && self
+                .drawer
+                .feedback
+                .is_none_or(|t| t.elapsed().as_millis() > 1200)
+            && self.j.analysing
+            && !self.busy
+            && !self.j.scan.pause.load(Ordering::Relaxed)
         {
             self.status(&format!(
                 "분석 중 · {} 읽음 · 검색 결과 {}개 · 취소하면 목록을 유지해요.",
@@ -1471,7 +1512,6 @@ impl App {
 pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
             dwICC: ICC_LISTVIEW_CLASSES,
@@ -1497,8 +1537,8 @@ pub fn run() {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1240 * GetDpiForSystem() as i32 / 96,
-            770 * GetDpiForSystem() as i32 / 96,
+            1188 * GetDpiForSystem() as i32 / 96,
+            696 * GetDpiForSystem() as i32 / 96,
             null_mut(),
             null_mut(),
             instance,
@@ -1534,7 +1574,7 @@ pub fn run() {
         app.j.window = h as usize;
         layout(h, false, &mut app.fonts, true);
         ShowWindow(h, SW_SHOW);
-        UpdateWindow(h);
+        SetFocus(ctl(h, 1));
         let mut ticking = false;
         let mut msg = MSG::default();
         loop {
@@ -1619,7 +1659,6 @@ pub fn run() {
         for f in app.fonts {
             DeleteObject(f);
         }
-        CoUninitialize();
     }
 }
 #[cfg(test)]

@@ -34,12 +34,14 @@ def stats(label,x):
     print(label,'n',len(x),'first median max',x[0],statistics.median(x),max(x),
           'p95',sorted(x)[math.ceil(len(x)*.95)-1] if len(x)>=200 else '-',flush=True)
 
-def compare(old,new):
+def compare(old,new,previous=None):
+    versions=[("07",old)]+([("08",previous)] if previous else [])+[("서랍",new)]
+    paths=[x for _,x in versions]
     root=make()
     before=snapshot(root)
-    data={exe:([],[]) for exe in [old,new]}
+    data={exe:([],[]) for exe in paths}
     for i in range(7):
-        for exe in ([old,new] if i%2==0 else [new,old]):
+        for exe in paths[i%len(paths):]+paths[:i%len(paths)]:
             first,repeated=data[exe]
             first.append(start(exe))
             try:
@@ -57,7 +59,7 @@ def compare(old,new):
                     repeated.append(round(1000*(time.monotonic()-t),3))
             finally:
                 close()
-    for version,exe in [('07',old),('08',new)]:
+    for version,exe in versions:
         for label,x in zip(['첫 입력','재검색'],data[exe]):
             stats(version+' '+label,x)
             print(x)
@@ -159,6 +161,52 @@ def busy(exe,root):
         close()
     assert before==snapshot(root)
 
+def drawer_load():
+    command(95)
+    g.wait(lambda:'분석 중' in g.get(7))
+    times=[];inputs=[]
+    for i in range(240):
+        s='00000' if i%2 else '00001'
+        t=time.monotonic()
+        g.put(1,s)
+        assert g.get(1)==s
+        inputs.append(round(1000*(time.monotonic()-t),3))
+        g.wait(lambda:g.count()==1 and not g.u.SendMessageW(g.ctl(5),4146,0,0))
+        select()
+        g.wait(lambda:s+'.jpg' in g.get(9))
+        times.append(round(1000*(time.monotonic()-t),3))
+        if i%30==0 or i==1:
+            t=time.monotonic()
+            command(132)
+            g.wait(lambda:'담음' in g.get(7))
+            print('서랍 응답 ms',round(1000*(time.monotonic()-t),3),g.get(7),flush=True)
+    stats('32천 분석 중 입력',inputs)
+    stats('32천 분석 중 검색·선택·상세',times)
+    g.wait(lambda:'분석 중' in g.get(7))
+    t=time.monotonic()
+    command(17)
+    g.wait(lambda:'분석을 취소' in g.get(7))
+    print('분석 취소 표시 ms',round(1000*(time.monotonic()-t),3),flush=True)
+    g.wait(lambda:resources()['children']==0)
+    print('자식 0 ms',round(1000*(time.monotonic()-t),3),flush=True)
+    command(131)
+    g.wait(lambda:g.count()==2 and '2개 담음' in g.get(7))
+    g.put(1,'')
+    g.wait(lambda:g.count()==32000 and '완료' in g.get(7))
+    t=time.monotonic()
+    command(133)
+    g.wait(lambda:'총 32000개' in g.get(7),30)
+    print('32000개 고정 ms',round(1000*(time.monotonic()-t),3),resources(),flush=True)
+    command(131)
+    g.wait(lambda:g.count()==32000 and '32000개 담음' in g.get(7))
+    print('32000개 고정·목록 ms',round(1000*(time.monotonic()-t),3),resources(),flush=True)
+    command(162)
+    g.wait(lambda:'완료' in g.get(7) and g.count()==32000)
+    g.click(63)
+    g.wait(lambda:g.u.IsWindowVisible(g.ctl(84)))
+    g.click(84)
+    g.wait(lambda:'모아 보기' in g.get(7) and g.count()==32000)
+
 def endurance(exe,seconds,large=False):
     capture_error=None
     if large:
@@ -225,6 +273,9 @@ def endurance(exe,seconds,large=False):
             print('JPEG 이름 첫 결과, 완료 초',first,time.monotonic()-discover,resources(),flush=True)
             g.click(84)
             g.wait(lambda:g.count()==32000 and '모아 보기' in g.get(7),30)
+            drawer_load()
+            print('분석 중 서랍 검증 완료',time.monotonic()-t,flush=True)
+            prev=time.monotonic()
             start_scan=time.monotonic()
             command(95)
             g.wait(lambda:'분석 중' in g.get(7))
@@ -276,7 +327,7 @@ if __name__=='__main__':
     os.environ['FINDER_EVIDENCE_ROOT']='lab/results/08'
     exe=Path('target/release/HackNyangFinder.exe').resolve()
     if sys.argv[1]=='compare':
-        compare(Path(sys.argv[2]).resolve(),exe)
+        compare(Path(sys.argv[2]).resolve(),exe,Path(sys.argv[3]).resolve() if len(sys.argv)>3 else None)
     elif sys.argv[1]=='quick':
         endurance(exe,0)
     elif sys.argv[1] in ['hour','hour32']:

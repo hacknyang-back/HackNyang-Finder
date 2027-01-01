@@ -3,17 +3,18 @@ import hashlib, re, subprocess, sys, time
 from pathlib import Path
 from measure08 import start, close, command, stats, g, resources, snapshot
 
-def index(before, after):
-    samples = [[], []]
+def index(*versions):
+    samples = [[] for _ in versions]
     for i in range(5):
-        for version in ([0, 1] if i%2==0 else [1, 0]):
-            p = subprocess.run([sys.executable, 'tools/metrics.py', [before, after][version]],
+        for j in range(len(versions)):
+            version=(i+j)%len(versions)
+            p = subprocess.run([sys.executable, 'tools/metrics.py', versions[version]],
                                capture_output=True, check=True, encoding='utf8')
-            print('07' if not version else '08', i+1, p.stdout, flush=True)
+            print(('07','08','서랍')[version], i+1, p.stdout, flush=True)
             elapsed = re.search(r'all 96 p50=(\d+) ', p.stdout)
             assert elapsed and '1 passed' in p.stdout
             samples[version].append(int(elapsed.group(1))/1000)
-    for version,x in zip(('07','08'), samples):
+    for version,x in zip(('07','08','서랍'), samples):
         stats(version+' 10만 건 96회 전체 중앙값 ms',x)
 
 def background(exe):

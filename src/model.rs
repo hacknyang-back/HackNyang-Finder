@@ -196,7 +196,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
         return Ok(page);
     }
     let q = Query::parse(&v.text)?;
-    let mut found = vec![];
+    let mut found = Vec::with_capacity(rows.len().min(16384));
     let mut issues = report.clone();
     let needle = fold(&v.content);
     for (i, r) in rows.iter().enumerate() {

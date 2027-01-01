@@ -21,6 +21,7 @@ pub(super) struct Panel {
     future: Vec<Work>,
     pub open: bool,
     pub compare_loaded: bool,
+    pub feedback: Option<Instant>,
     pub review: Option<Review>,
     editing: Option<Arc<Page>>,
     task: Option<mpsc::Receiver<Reply>>,
@@ -442,6 +443,7 @@ impl App {
                     Ok(())
                 })?;
                 self.drawer_label();
+                self.drawer.feedback = Some(Instant::now());
                 let d = self.drawer.data.work.current()?;
                 self.status(&format!(
                     "{added}개 담음 · 기존·중복 {}개 · 총 {}개 · {}",
@@ -782,7 +784,29 @@ impl App {
                 && month != m
             {
                 month = m;
-                page.note += &format!("\r\n{month}\r\n")
+                page.note += &format!("\r\n{month}\r\n월  화  수  목  금  토  일\r\n");
+                let y = month[..4].parse::<usize>().unwrap_or(2000);
+                let m = month[5..].parse::<usize>().unwrap_or(1);
+                let y = y - usize::from(m < 3);
+                let month_start =
+                    (y + y / 4 - y / 100 + y / 400 + [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][m - 1])
+                        % 7;
+                page.note += &"　   ".repeat(month_start);
+                for d in 1..=31 {
+                    let key = format!("{month}-{d:02}");
+                    if crate::visual::day(&key.replace('-', "")).is_none() {
+                        break;
+                    }
+                    page.note += &if days.contains_key(&key) {
+                        format!("{d:02}  ")
+                    } else {
+                        " ·    ".to_owned()
+                    };
+                    if (month_start + d).is_multiple_of(7) {
+                        page.note += "\r\n"
+                    }
+                }
+                page.note += "\r\n"
             }
             page.note += &format!("{day}   {count}장\r\n");
         }

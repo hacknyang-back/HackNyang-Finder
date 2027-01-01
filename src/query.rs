@@ -177,6 +177,19 @@ impl Query {
             .any(|(_, t)| matches!(t, Term::Taken(_) | Term::Device(_) | Term::Analysed))
     }
     pub fn with_view(&self, r: &Entry, view: &crate::model::View) -> bool {
+        match self.0.as_slice() {
+            [] => return true,
+            [(neg, Term::Name(s, cho))] => {
+                return *neg
+                    != if *cho {
+                        r.cho.contains(s)
+                    } else {
+                        r.name.contains(s)
+                    };
+            }
+            [(neg, Term::Ext(ext))] => return *neg != ext.contains(&r.ext),
+            _ => (),
+        }
         let book = &view.book;
         use crate::collections::{Key, kind};
         let key = std::cell::OnceCell::new();
