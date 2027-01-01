@@ -23,6 +23,7 @@ pub(super) struct Panel {
     past: VecDeque<Work>,
     future: Vec<Work>,
     pub open: bool,
+    previous_album: bool,
     reconnect: Option<(u128, Key)>,
     auditing: bool,
     pub compare_loaded: bool,
@@ -244,6 +245,7 @@ impl App {
     }
     fn panel(&mut self, p: Arc<Page>, editing: bool) {
         if !self.drawer.open {
+            self.drawer.previous_album = self.v.mode == 68 && get(self.h, 63) == "찾기로";
             self.drawer.open = true;
             set(self.h, 63, "모아 보기");
             self.drawer_label();
@@ -545,8 +547,14 @@ impl App {
             return Ok(());
         }
         if id == 162 {
+            let album =
+                self.drawer.open && self.drawer.previous_album && self.v.book.current().is_ok();
             self.fold_drawer();
-            self.open_list(10);
+            if album {
+                set(h, 63, "찾기로");
+                layout(h, self.big, &mut self.fonts, false);
+            }
+            self.open_list(if album { 68 } else { 10 });
             return Ok(());
         }
         if !self.j.done || self.busy || self.due.is_some() {
@@ -1287,7 +1295,7 @@ impl App {
                 );
             }
         }
-        let persist = id == 161 || resume && self.record.is_some();
+        let persist = id == 161 || resume && plan.persist && self.record.is_some();
         let policy = if persist {
             "모음·서랍·판본·대상 경로와 재개 기록을 이 PC에 보호 저장해요. 기존 이름 목록은 유지해요. 저장 기록 지우기 전까지 남아요."
         } else {
@@ -1317,6 +1325,7 @@ impl App {
             return Ok(());
         }
         let mut plan = plan.clone();
+        plan.persist = persist;
         self.drawer.total = plan.parts.len();
         let mut desk = self.drawer.data.clone();
         let mut expected = self.record;

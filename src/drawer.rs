@@ -60,6 +60,8 @@ pub struct Plan {
     pub name: String,
     pub number: usize,
     pub student: bool,
+    #[serde(default)]
+    pub persist: bool,
     pub parts: Vec<Part>,
     pub excluded: Vec<Arc<Pick>>,
     pub parent: PathBuf,
@@ -237,7 +239,7 @@ impl Plan {
         let mut count = 0;
         let mut example = String::new();
         let mut long = 0;
-        let base = wide(self.output(true)).len();
+        let base = wide(show(&self.output(true))).len();
         for p in &self.parts {
             if base + wide(&p.rel).len() > 260 {
                 long += 1

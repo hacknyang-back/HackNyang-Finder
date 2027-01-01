@@ -6,7 +6,8 @@ def cargo(*args):
 data=json.loads(cargo('metadata','--format-version=1','--filter-platform=x86_64-pc-windows-msvc'))
 used={s.removesuffix(' (proc-macro)') for s in cargo('tree','--prefix','none','--format','{p}','--target','x86_64-pc-windows-msvc').splitlines()}
 rust_version=subprocess.check_output(['rustc','--version'],text=True).split()[1]
-notes=[f"""검색냥 HackNyang Finder 0.4.0-preview.1
+version=tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8-sig"))["package"]["version"]
+notes=[f"""검색냥 HackNyang Finder {version}
 자체 코드와 선택 음향 지문 및 영상 비교 모듈에 Apache-2.0을 적용합니다.
 그림 비교는 Windows Imaging Component를, 선택 영상 비교는 Windows Media Foundation을 사용합니다.
 이 기능들은 Windows 라이선스가 적용되는 시스템 구성 요소입니다. 코덱, Windows DLL, 시험용 인코더를 배포하지 않습니다.

@@ -197,8 +197,12 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
     }
     let q = Query::parse(&v.text)?;
     let mut found = Vec::with_capacity(rows.len().min(16384));
-    let mut issues = report.clone();
-    let needle = fold(&v.content);
+    let mut issues = std::borrow::Cow::Borrowed(report);
+    let needle = if v.content.is_empty() {
+        String::new()
+    } else {
+        fold(&v.content)
+    };
     for (i, r) in rows.iter().enumerate() {
         if i % 2048 == 0 && !c.tick(0) {
             return Err("취소".into());
@@ -211,7 +215,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
                 Ok(true) => (),
                 Ok(false) => continue,
                 Err(s) => {
-                    issues.issue(s);
+                    issues.to_mut().issue(s);
                     continue;
                 }
             }

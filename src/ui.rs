@@ -55,7 +55,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 min.y = 674 * dpi / 96;
             }
             WM_DESTROY => PostQuitMessage(0),
-            WM_SIZE if IsWindowVisible(h) != 0 && w != SIZE_MINIMIZED as usize => post(h, 90, 0),
+            WM_SIZE if IsWindowVisible(h) != 0 && w != SIZE_MINIMIZED as usize => {
+                if !QUEUE.with_borrow(|q| q.iter().any(|(id, _)| matches!(id, 90 | 91))) {
+                    post(h, 90, 0)
+                }
+            }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
                 post(h, 91, 0);
                 return DefWindowProcW(h, msg, w, l);
@@ -849,7 +853,12 @@ impl App {
         };
         set(self.h, 6, &format!("검색냥   /   {label}"));
         self.busy = true;
-        self.status("결과 계산 중…");
+        // 파일명만 다시 찾을 때는 직전 결과를 보여 주되 완료 표시는 즉시 거둔다.
+        self.status(if self.v.mode == 10 && self.v.content.is_empty() {
+            "검색 중…"
+        } else {
+            "결과 계산 중…"
+        });
         self.j.refresh(self.v.clone())
     }
     fn command(&mut self, id: u16, arg: i32) {
@@ -1606,8 +1615,15 @@ pub fn run() {
         };
         app.j.window = h as usize;
         layout(h, false, &mut app.fonts, true);
+        let mut ready = RECT::default();
+        GetClientRect(h, &mut ready);
         ShowWindow(h, SW_SHOW);
         SetFocus(ctl(h, 1));
+        let mut shown = RECT::default();
+        GetClientRect(h, &mut shown);
+        if ready.right == shown.right && ready.bottom == shown.bottom {
+            QUEUE.with_borrow_mut(|q| q.retain(|(id, _)| *id != 90));
+        }
         let mut ticking = false;
         let mut msg = MSG::default();
         loop {
