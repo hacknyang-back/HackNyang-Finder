@@ -2,6 +2,8 @@
 
 #[path = "ui_collections.rs"]
 mod albums;
+#[path = "ui_grid.rs"]
+mod grid;
 #[path = "ui_viewer.rs"]
 mod viewer;
 use crate::{model::*, scan::*};
@@ -79,6 +81,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                     match hdr.code {
                         LVN_GETDISPINFOW => {
                             let i = &mut (*(l as *mut NMLVDISPINFOW)).item;
+                            if i.mask & LVIF_IMAGE != 0 && i.iItem >= 0 {
+                                i.iImage = grid::image(h, i.iItem as usize)
+                            }
                             if i.mask & LVIF_TEXT != 0 && i.cchTextMax > 0 && !i.pszText.is_null() {
                                 let s = PAGE.with_borrow(|p| p.cell(i.iItem as _, i.iSubItem));
                                 let mut n = 0;
@@ -634,7 +639,14 @@ impl App {
     fn status(&self, s: &str) {
         set(self.h, 7, s)
     }
-    fn display(&self, p: Arc<Page>) {
+    fn display(&mut self, p: Arc<Page>) {
+        if grid::active() {
+            self.j.cancel_tile();
+            grid::reset(
+                self.h,
+                !p.rows.is_empty() && matches!(self.v.mode, 10 | 68 | 84),
+            );
+        }
         viewer::close();
         crate::music::stop();
         unsafe {
@@ -1112,6 +1124,13 @@ impl App {
                 }
                 }
                 123=>self.status("승인한 변환냥 CLI가 없어 공유 사본과 OCR은 꺼져 있어요. 사진 분석으로 GPS 태그 여부만 확인할 수 있어요."),
+                126=>{
+                    if !self.j.done||self.busy{return}
+                    self.j.cancel_tile();grid::reset(h,!grid::active());
+                    InvalidateRect(ctl(h,5),null(),1);
+                    self.status(if grid::active(){"사진 격자 · 보이는 JPEG와 PNG만 읽어요. 선택 작업에서 목록으로 돌아가세요."}else{"목록으로 돌아왔어요."})
+                }
+                130=>grid::request(h,&mut self.j),
                 117 => {
                     set(
                         h,
@@ -1276,6 +1295,10 @@ impl App {
                         Err(e) => self.status(&e),
                     }
                 }
+                Event::Tile(i, b) if id == self.j.tile_id => {
+                    grid::ready(self.h, i, b);
+                    grid::request(self.h, &mut self.j)
+                }
                 Event::Progress(n, s) if id == self.j.id => {
                     self.status(&format!("발견 {n}개 · {s}"))
                 }
@@ -1389,7 +1412,8 @@ pub fn run() {
             if IsWindow(h) != 0 {
                 app.pump();
                 // 입력 대기와 진행량 표시 외에는 작업 스레드가 결과 도착을 알린다.
-                let needed = app.due.is_some()
+                let needed = app.j.waiting()
+                    || app.due.is_some()
                     || ((app.busy || app.j.analysing)
                         && app.j.done
                         && !app.j.scan.pause.load(Ordering::Relaxed));

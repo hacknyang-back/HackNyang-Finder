@@ -101,6 +101,16 @@ def busy(exe,root):
         g.click(63)
         g.click(84)
         g.wait(lambda:g.count()==1003)
+        command(126)
+        g.wait(lambda:'사진 격자' in g.get(7))
+        g.wait(lambda:resources()['read']>100000,20)
+        time.sleep(1)
+        g.snap('grid')
+        for row in (800,52,200,975,2):
+            g.u.SendMessageW(g.ctl(5),4115,row,0)
+            time.sleep(.12)
+        command(126)
+        g.wait(lambda:'목록으로' in g.get(7))
         command(95)
         g.wait(lambda:'분석 중' in g.get(7))
         g.click(16)
@@ -144,7 +154,7 @@ def endurance(exe,seconds):
     try:
         t=prev=time.monotonic()
         gap=0
-        for i in range(3):
+        for i in range(3 if seconds else 0):
             a=resources()
             t0=time.monotonic()
             for _ in range(60):
@@ -160,7 +170,7 @@ def endurance(exe,seconds):
         g.click(4)
         g.wait(lambda:g.count()==2 and '완료' in g.get(7))
         g.click(63)
-        for n in range(100):
+        for n in range(100 if seconds else 5):
             g.put(1,'ㄱㅈ')
             g.click(85)
             g.wait(lambda:g.count()==2 and '모아 보기' in g.get(7))
@@ -168,6 +178,8 @@ def endurance(exe,seconds):
             g.wait(lambda:'본문 차이' in g.get(7))
             command(89)
             g.wait(lambda:'모아 보기' in g.get(7))
+            g.click(16)
+            g.wait(lambda:'일시 정지' in g.get(7))
             command(96)
             g.wait(lambda:'분석 중' in g.get(7))
             g.click(17)
@@ -197,6 +209,8 @@ if __name__=='__main__':
     exe=Path('target/release/HackNyangFinder.exe').resolve()
     if sys.argv[1]=='compare':
         compare(Path(sys.argv[2]).resolve(),exe)
+    elif sys.argv[1]=='quick':
+        endurance(exe,0)
     elif sys.argv[1]=='hour':
         endurance(exe,3600)
     else:

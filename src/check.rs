@@ -331,3 +331,65 @@ fn accuracy08() {
     EVALUATING.set(false);
     fs::write(lab.join("pairs.tsv"), pairs).unwrap();
 }
+
+#[test]
+fn f03_f12_policy() {
+    let dir = sandbox();
+    let a = dir.join("수업");
+    let b = dir.join("보호");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    fs::write(a.join("한글.md"), b"#test").unwrap();
+    fs::hard_link(a.join("한글.md"), b.join("link.md")).unwrap();
+    let mut roots = vec![(dir.clone(), Role::Target), (b.clone(), Role::Protect)];
+    let (rows, _) = collect(&roots);
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| r.role == Role::Protect && crate::plan::eligible(r).is_err())
+    );
+    roots.push((b, Role::Skip));
+    let (rows, rep) = collect(&roots);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].sensitive());
+    let p = crate::model::render(
+        std::sync::Arc::new(rows),
+        &rep,
+        &crate::model::View {
+            mode: 83,
+            roots,
+            ..Default::default()
+        },
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(p.len(), 0);
+}
+#[test]
+fn f08_cancel_full_channel() {
+    use crate::model::*;
+    let mut j = Jobs::default();
+    for _ in 0..6 {
+        assert!(j.tx.try_send((0, Event::Changed)).is_ok())
+    }
+    j.refresh(View {
+        mode: 10,
+        ..Default::default()
+    });
+    j.analyse(View {
+        mode: 95,
+        ..Default::default()
+    });
+    for _ in 0..50 {
+        j.refresh(View {
+            mode: 10,
+            ..Default::default()
+        });
+    }
+    j.stop();
+    assert!(!j.waiting());
+    assert!(!j.analysing && j.recent.is_none());
+    let start = std::time::Instant::now();
+    j.close();
+    assert!(start.elapsed().as_millis() < 250);
+}

@@ -300,6 +300,20 @@ pub fn render(rows: Arc<Rows>, v: &View, c: &Control) -> Result<Page, String> {
     });
     Ok(p)
 }
+pub fn tile(r: &Entry, c: &Control) -> Option<Vec<u32>> {
+    let m = photos::thumbnail(r, c).ok()?;
+    let f = m.frames.into_iter().next()?.show();
+    let side = 144;
+    let w = (f.w * side / f.w.max(f.h)).max(1);
+    let h = (f.h * side / f.w.max(f.h)).max(1);
+    let mut pixels = vec![0xfff3f5f3; side * side];
+    for y in 0..h {
+        for x in 0..w {
+            pixels[(y + (side - h) / 2) * side + x + (side - w) / 2] = f.at(x, y, w, h);
+        }
+    }
+    Some(pixels)
+}
 pub(crate) fn valid_copy(data: &[u8]) -> bool {
     reader::unpack(data, false)
         .is_ok_and(|m| m.info[0] <= 256 && m.info[1] <= 256 && m.info[3] > 0 && m.info[4] > 0)

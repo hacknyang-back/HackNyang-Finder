@@ -264,6 +264,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
 }
 
 pub enum Event {
+    Tile(usize, Option<Vec<u32>>),
     Analysis(u64, Result<Arc<Page>, String>),
     Progress(usize, String),
     Ready(Arc<Rows>, Report, bool),
@@ -280,7 +281,9 @@ fn wake(window: usize) {
         }
     }
 }
+type Work = Box<dyn FnOnce() + Send>;
 pub struct Jobs {
+    pending: [Option<Work>; 4],
     pub window: usize,
     pub tx: SyncSender<Packet>,
     pub rx: Receiver<Packet>,
@@ -288,6 +291,8 @@ pub struct Jobs {
     pub view_id: u64,
     pub scan: Control,
     pub filter: Control,
+    pub tile_id: u64,
+    thumbnail: Control,
     pub analysis: Control,
     pub analysing: bool,
     pub recent: Option<Arc<Page>>,
@@ -310,6 +315,8 @@ impl Default for Jobs {
             view_id: 0,
             scan: Control::default(),
             filter: Control::default(),
+            tile_id: 0,
+            thumbnail: Default::default(),
             analysis: Control::default(),
             analysing: false,
             recent: None,
@@ -318,6 +325,7 @@ impl Default for Jobs {
             report: Report::default(),
             done: false,
             gate: Arc::default(),
+            pending: Default::default(),
             workers: vec![],
         }
     }
@@ -326,8 +334,56 @@ impl Default for Jobs {
 impl Jobs {
     pub fn reap(&mut self) {
         self.workers.retain(|w| !w.is_finished());
+        for slot in &mut self.pending {
+            if self.workers.len() >= 6 {
+                break;
+            }
+            if let Some(work) = slot.take() {
+                self.workers.push(thread::spawn(work))
+            }
+        }
+    }
+    pub fn waiting(&self) -> bool {
+        self.pending.iter().any(Option::is_some)
+    }
+    // 종류마다 최신 요청만 남긴다. 취소된 I/O가 끝나기 전에 스레드가 폭증하지 않게 한다.
+    fn schedule(&mut self, slot: usize, work: impl FnOnce() + Send + 'static) {
+        self.pending[slot] = Some(Box::new(work));
+        self.reap();
+    }
+    pub fn cancel_tile(&mut self) {
+        self.pending[2] = None;
+        self.thumbnail.cancel();
+        self.tile_id += 1;
+    }
+    pub fn tile(&mut self, i: usize, r: Arc<Entry>) {
+        self.cancel_tile();
+        self.thumbnail = Control {
+            pause: self.scan.pause.clone(),
+            quiet: self.scan.quiet.clone(),
+            ..Default::default()
+        };
+        let (c, tx, id, gate, window) = (
+            self.thumbnail.clone(),
+            self.tx.clone(),
+            self.tile_id,
+            self.gate.clone(),
+            self.window,
+        );
+        self.schedule(2, move || {
+            let Ok(_guard) = gate.lock() else { return };
+            if !c.tick(0) {
+                return;
+            }
+            let bits = crate::visual::tile(&r, &c);
+            if c.tick(0) {
+                let _ = tx.send((id, Event::Tile(i, bits)));
+                wake(window)
+            }
+        });
     }
     pub fn cancel_analysis(&mut self) {
+        self.pending[3] = None;
         self.analysis.cancel();
         self.analysing = false;
         self.analysis_id += 1;
@@ -351,7 +407,7 @@ impl Jobs {
             self.window,
             self.gate.clone(),
         );
-        self.workers.push(thread::spawn(move || {
+        self.schedule(3, move || {
             use windows_sys::Win32::System::Threading::*;
             unsafe {
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -365,10 +421,12 @@ impl Jobs {
                 let _ = tx.send((id, Event::Analysis(view, p.map(Arc::new))));
                 wake(window)
             }
-        }));
+        });
     }
     pub fn stop(&mut self) {
+        self.cancel_tile();
         self.cancel_analysis();
+        self.pending = Default::default();
         self.scan.cancel();
         self.filter.cancel();
         for w in &self.workers {
@@ -394,9 +452,8 @@ impl Jobs {
             ..Default::default()
         };
         let (c, id, tx) = (self.scan.clone(), self.id, self.tx.clone());
-        self.workers.retain(|w| !w.is_finished());
         let window = self.window;
-        self.workers.push(thread::spawn(move || {
+        self.schedule(1, move || {
             let roots = resolved(&roots);
             let watch = Watch::start(&roots);
             let mut rows = vec![];
@@ -440,7 +497,7 @@ impl Jobs {
                     break;
                 }
             }
-        }));
+        });
     }
     pub fn refresh(&mut self, v: View) {
         self.filter.cancel();
@@ -462,9 +519,8 @@ impl Jobs {
             self.report.clone(),
             self.gate.clone(),
         );
-        self.workers.retain(|w| !w.is_finished());
         let window = self.window;
-        self.workers.push(thread::spawn(move || {
+        self.schedule(0, move || {
             let quick = matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty();
             let _guard = if quick { None } else { gate.lock().ok() };
             if !quick && _guard.is_none() {
@@ -478,6 +534,34 @@ impl Jobs {
                 let _ = tx.send((id, Event::Page(p.map(Arc::new))));
                 wake(window);
             }
-        }));
+        });
     }
+}
+
+#[test]
+fn f08_latest_request_only() {
+    use std::sync::Barrier;
+    let mut j = Jobs::default();
+    let b = Arc::new(Barrier::new(7));
+    for _ in 0..6 {
+        let barrier = b.clone();
+        j.schedule(0, move || {
+            barrier.wait();
+        });
+    }
+    let (tx, rx) = sync_channel(1);
+    for n in 0..100 {
+        let sender = tx.clone();
+        j.schedule(0, move || {
+            sender.try_send(n).unwrap();
+        });
+    }
+    b.wait();
+    assert!(j.waiting());
+    assert_eq!(j.workers.len(), 6);
+    for worker in j.workers.drain(..) {
+        worker.join().unwrap();
+    }
+    j.reap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), 99);
 }
