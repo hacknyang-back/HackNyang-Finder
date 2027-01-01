@@ -29,6 +29,8 @@ pub fn find(p: &mut Page, ids: &[usize], v: &View, c: &Control) -> std::result::
     let mut bins = BTreeMap::<u64, Vec<usize>>::new();
     let mut docs = BTreeMap::new();
     let mut missed = 0;
+    let mut room = 16 * 1024 * 1024;
+    let mut requested = 0;
     for &i in ids {
         let r = &p.rows[i];
         if !view::supported(r) {
@@ -37,12 +39,29 @@ pub fn find(p: &mut Page, ids: &[usize], v: &View, c: &Control) -> std::result::
         if !c.tick(0) {
             return Err("취소".into());
         }
-        if docs.len() >= 10000 {
+        requested += 1;
+        if requested > 10000 {
             missed += 1;
             continue;
         }
         let sig = match worker::read(r, c) {
-            Ok(d) if !d.partial => features(&d),
+            Ok(d) if !d.partial => {
+                if d.has_text() && d.size <= room.min(256 * 1024) {
+                    let text = fold(
+                        &d.blocks
+                            .iter()
+                            .map(|(_, s)| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    );
+                    if text.len() <= room && text.len() <= 256 * 1024 {
+                        room -= text.len();
+                        std::sync::Arc::make_mut(&mut p.texts).insert(Key::from(r.as_ref()), text);
+                    }
+                }
+                features(&d)
+            }
             _ => BTreeSet::new(),
         };
         if sig.len() < 2 {
@@ -120,8 +139,13 @@ pub fn find(p: &mut Page, ids: &[usize], v: &View, c: &Control) -> std::result::
         results.len()
     );
     p.note = format!(
-        "{}\r\n파일당 앞쪽 256개 문단 특징, 각 자료당 후보 256개까지 확인합니다. 본문은 저장하지 않아요.",
+        "{}\r\n파일당 앞쪽 256개 문단 특징, 각 자료당 후보 256개까지 확인합니다. 본문은 디스크에 저장하지 않아요.",
         p.summary
+    );
+    p.summary += &format!(" · 본문 색인 {}/{requested}", p.texts.len());
+    p.note += &format!(
+        "\r\n이 창의 본문 색인 {}/{requested}개 · 파일당 256KiB, 전체 16MiB까지. 제목은 첫 문단 후보입니다. 예) 제목:도커 본문:8080",
+        p.texts.len()
     );
     Ok(())
 }

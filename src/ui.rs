@@ -665,6 +665,8 @@ impl App {
         }
     }
     fn start(&mut self) {
+        self.v.photos = Default::default();
+        self.v.texts = Default::default();
         self.back = None;
         self.restore = None;
         if self.v.mode >= 48 {
@@ -826,6 +828,7 @@ impl App {
                 }
                 17 => {
                     self.j.stop();
+                    self.v.photos=Default::default();self.v.texts=Default::default();
                     self.j.rows = Arc::default();
                     self.j.report = Report::default();
                     self.due = None;
@@ -1280,10 +1283,16 @@ impl App {
         }
         while let Ok((id, event)) = self.j.rx.try_recv() {
             match event {
-                Event::Analysis(view, result) if id == self.j.analysis_id => {
+                Event::Analysis(view, mode, result) if id == self.j.analysis_id => {
                     self.j.analysing = false;
                     match result {
                         Ok(page) => {
+                            if mode == 95 {
+                                self.v.photos = page.photos.clone();
+                            }
+                            if mode == 96 {
+                                self.v.texts = page.texts.clone();
+                            }
                             self.j.recent = Some(page.clone());
                             if view == self.j.view_id && self.due.is_none() {
                                 self.status(&page.summary);

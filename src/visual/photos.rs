@@ -39,7 +39,7 @@ struct Tags {
     device: String,
     gps: bool,
 }
-fn day(s: &str) -> Option<String> {
+pub(crate) fn day(s: &str) -> Option<String> {
     if s.len() != 8 || !s.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
@@ -318,6 +318,14 @@ pub fn analyse(page: &mut Page, found: &[usize], v: &View, c: &Control) -> Resul
                 let named = name_day(&r.name).unwrap_or_default();
                 let date = t.taken.get(..10).unwrap_or("");
                 let conflict = !date.is_empty() && !named.is_empty() && date != named;
+                Arc::make_mut(&mut page.photos).insert(
+                    Key::from(r.as_ref()),
+                    crate::model::PhotoInfo {
+                        taken: date.into(),
+                        device: t.device.clone(),
+                        conflict,
+                    },
+                );
                 let offset = if t.offset.is_empty() {
                     "시간대 미상"
                 } else {
@@ -341,6 +349,11 @@ pub fn analyse(page: &mut Page, found: &[usize], v: &View, c: &Control) -> Resul
                         (date.to_owned(), t.device.clone(), t.offset.clone(), seconds),
                     );
                 }
+                detail += &format!(
+                    "\r\n파일 생성 {} · 수정 {}",
+                    crate::model::date(r.meta.created),
+                    crate::model::date(r.meta.modified)
+                );
                 let print = Print::from(&m.frames[0]);
                 if print.signature().is_none() {
                     detail += "\r\n배경이 많거나 밝기 정보가 적어 후보 판단을 보류했어요.";
@@ -406,7 +419,7 @@ pub fn analyse(page: &mut Page, found: &[usize], v: &View, c: &Control) -> Resul
         index.overflow + total.saturating_sub(32000)
     );
     page.note = format!(
-        "{}\r\n직접 대조한 쌍 다음에 날짜별 목록이 있습니다. 후보는 전이되지 않아요. 원본 변경 0 · 사본 생성 0",
+        "{}\r\n직접 대조한 쌍 다음에 날짜별 목록이 있습니다. 후보는 전이되지 않아요. 원본 변경 0 · 사본 생성 0\r\n사진을 다시 누르면 날짜별로 볼 수 있어요. 예) 촬영일:2025-01  기기:Galaxy  촬영일:미상",
         page.summary
     );
     Ok(())

@@ -52,8 +52,18 @@ pub struct Line {
     pub group: usize,
 }
 
+#[derive(Clone, Default)]
+pub struct PhotoInfo {
+    pub taken: String,
+    pub device: String,
+    pub conflict: bool,
+}
+pub type TextIndex = Arc<std::collections::BTreeMap<crate::collections::Key, String>>;
+pub type Photos = Arc<std::collections::BTreeMap<crate::collections::Key, PhotoInfo>>;
 #[derive(Default)]
 pub struct Page {
+    pub texts: TextIndex,
+    pub photos: Photos,
     pub gallery: Option<crate::visual::Gallery>,
     pub preview: Option<crate::music::Preview>,
     pub order: Vec<usize>,
@@ -131,6 +141,8 @@ impl Page {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub texts: TextIndex,
+    pub photos: Photos,
     pub engine: PathBuf,
     pub output: PathBuf,
     pub ocr_page: Option<u16>,
@@ -191,7 +203,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
         if i % 2048 == 0 && !c.tick(0) {
             return Err("취소".into());
         }
-        if !q.with_book(r, &v.book) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
+        if !q.with_view(r, v) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
             continue;
         }
         if !needle.is_empty() {
@@ -255,6 +267,14 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
             if v.desc { ord.reverse() } else { ord }
         })
     }
+    if q.needs_text() {
+        p.summary += &format!(" · 이번 본문 색인 {}개에서 확인", v.texts.len());
+        p.note += "\r\n먼저 교재 본문으로 관련본 찾기를 실행하세요. 제목은 첫 문단 추정, 본문은 문단 안에서 찾습니다. 대소문자를 구별하지 않으므로 실제 차이는 문서 비교에서 확인하세요.";
+    }
+    if q.needs_photo() {
+        p.summary += &format!(" · 이번 사진 분석 {}개에서 확인", v.photos.len());
+        p.note += "\r\n촬영일과 기기 조건은 이번에 해독한 사진만 검사합니다. 검색칸을 비우고 사진 날짜·유사 후보 분석을 먼저 실행하세요. 날짜 충돌은 별도 조건입니다.";
+    }
     if !issues.issues.is_empty() {
         let s = issues.summary();
         p.summary += &format!(" · 일부 결과  {s}");
@@ -266,7 +286,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
 pub enum Event {
     Offline,
     Tile(usize, Option<Vec<u32>>),
-    Analysis(u64, Result<Arc<Page>, String>),
+    Analysis(u64, u16, Result<Arc<Page>, String>),
     Progress(usize, String),
     Ready(Arc<Rows>, Report, bool),
     Page(Result<Arc<Page>, String>),
@@ -419,7 +439,7 @@ impl Jobs {
             }
             let p = render(rows, &rep, &v, &c);
             if c.tick(0) {
-                let _ = tx.send((id, Event::Analysis(view, p.map(Arc::new))));
+                let _ = tx.send((id, Event::Analysis(view, v.mode, p.map(Arc::new))));
                 wake(window)
             }
         });

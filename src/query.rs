@@ -44,6 +44,10 @@ enum Term {
     Ext(Vec<String>),
     Size(char, u64),
     Since(u64),
+    Text(bool, String),
+    Taken(String),
+    Device(String),
+    Analysed,
     Tag(String),
     Status(String),
     Glob(Vec<String>),
@@ -102,6 +106,22 @@ impl Query {
                         }
                         Term::Ext(ex)
                     }
+                    "본문" | "제목" => Term::Text(k == "제목", v.into()),
+                    "분석" if v == "사진" => Term::Analysed,
+                    "기기" => Term::Device(v.into()),
+                    "촬영일" => {
+                        let full = match v.len() {
+                            4 => format!("{v}-01-01"),
+                            7 => format!("{v}-01"),
+                            _ => v.to_owned(),
+                        };
+                        if !matches!(v, "미상" | "충돌")
+                            && crate::visual::day(&full.replace('-', "")).as_deref() != Some(&full)
+                        {
+                            return Err("촬영일 예) 2025, 2025-03, 2025-03-01, 미상, 충돌".into());
+                        }
+                        Term::Taken(v.into())
+                    }
                     "태그" | "tag" => Term::Tag(v.into()),
                     "분류"
                         if matches!(
@@ -145,10 +165,19 @@ impl Query {
     }
     #[cfg(test)]
     pub fn matches(&self, r: &Entry) -> bool {
-        static EMPTY: std::sync::OnceLock<crate::collections::Book> = std::sync::OnceLock::new();
-        self.with_book(r, EMPTY.get_or_init(Default::default))
+        static EMPTY: std::sync::OnceLock<crate::model::View> = std::sync::OnceLock::new();
+        self.with_view(r, EMPTY.get_or_init(Default::default))
     }
-    pub fn with_book(&self, r: &Entry, book: &crate::collections::Book) -> bool {
+    pub fn needs_text(&self) -> bool {
+        self.0.iter().any(|(_, t)| matches!(t, Term::Text(..)))
+    }
+    pub fn needs_photo(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(_, t)| matches!(t, Term::Taken(_) | Term::Device(_) | Term::Analysed))
+    }
+    pub fn with_view(&self, r: &Entry, view: &crate::model::View) -> bool {
+        let book = &view.book;
         use crate::collections::{Key, kind};
         let key = std::cell::OnceCell::new();
         let key = || key.get_or_init(|| Key::from(r));
@@ -160,6 +189,34 @@ impl Query {
                     } else {
                         r.name.contains(w)
                     }
+                }
+                Term::Text(title, v) => {
+                    let Some(body) = view.texts.get(key()) else {
+                        return false;
+                    };
+                    if *title {
+                        body.lines().next().is_some_and(|s| s.contains(v))
+                    } else {
+                        body.contains(v)
+                    }
+                }
+                Term::Analysed => view.photos.contains_key(key()),
+                Term::Taken(v) => {
+                    let Some(info) = view.photos.get(key()) else {
+                        return false;
+                    };
+                    match v.as_str() {
+                        "충돌" => info.conflict,
+                        "미상" => info.taken.is_empty(),
+                        _ if info.conflict || info.taken.is_empty() => return false,
+                        _ => info.taken.starts_with(v),
+                    }
+                }
+                Term::Device(v) => {
+                    let Some(info) = view.photos.get(key()).filter(|p| !p.device.is_empty()) else {
+                        return false;
+                    };
+                    fold(&info.device).contains(v)
                 }
                 Term::Tag(t) => {
                     !r.sensitive() && book.tags.get(key()).is_some_and(|tags| tags.contains(t))

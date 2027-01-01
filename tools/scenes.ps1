@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Join-Path (Resolve-Path lab) ("scenes-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $root | Out-Null
-$seed = if ($Final) { 162000 } else { 12000 }
+$seed = if ($Final) { 203000 } else { 12000 }
 $rng = [Random]::new($seed)
 $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq image/jpeg
 function Save-Scene($b,$name,[long]$quality=90) {

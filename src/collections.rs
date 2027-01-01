@@ -57,7 +57,7 @@ pub struct Album {
     pub cover: Option<Key>,
 }
 impl Album {
-    fn reason(&self, r: &Entry, k: &Key, q: &[Query], book: &Book) -> Option<String> {
+    fn reason(&self, r: &Entry, k: &Key, q: &[Query], view: &View) -> Option<String> {
         if let Some(&yes) = self.picks.get(k) {
             return yes.then(|| {
                 if self.cover.as_ref() == Some(k) {
@@ -71,7 +71,7 @@ impl Album {
         let hits = q
             .iter()
             .zip(rule.split(" | "))
-            .filter_map(|(query, s)| query.with_book(r, book).then_some(s))
+            .filter_map(|(query, s)| query.with_view(r, view).then_some(s))
             .collect::<Vec<_>>();
         (!hits.is_empty()).then(|| format!("조건 일치 · {}", hits.join(" / ")))
     }
@@ -333,6 +333,7 @@ pub fn render(
     let mut unique = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut blocked = 0;
+    let mut days = BTreeMap::<String, usize>::new();
     let mut cover = false;
     let mut ids = BTreeSet::new();
     if let Some(old) = base.filter(|_| v.mode == 79) {
@@ -356,7 +357,7 @@ pub fn render(
         let why = match v.mode {
             68 => {
                 let a = album.unwrap();
-                let Some(reason) = a.reason(r, &key, &q, b) else {
+                let Some(reason) = a.reason(r, &key, &q, v) else {
                     continue;
                 };
                 cover |= a.cover.as_ref() == Some(&key);
@@ -378,6 +379,15 @@ pub fn render(
                 .into()
             }
             84 if !label.starts_with("사진") && !label.starts_with("화면") => continue,
+            84 if !v.photos.is_empty() => match v.photos.get(&key) {
+                Some(info) if info.conflict => "날짜 충돌".into(),
+                Some(info) if info.taken.is_empty() => "촬영일 미상".into(),
+                Some(info) => {
+                    *days.entry(info.taken.clone()).or_default() += 1;
+                    format!("{} · {}", info.taken, info.device)
+                }
+                None => "사진 분석 필요".into(),
+            },
             85 if !label.starts_with("교재") => continue,
             _ => label.into(),
         };
@@ -419,6 +429,27 @@ pub fn render(
             .and_then(|a| a.rule.as_deref())
             .unwrap_or("직접 선택 · 파일 이름 기준")
     );
+    if q.iter().any(Query::needs_text) {
+        p.summary += &format!(" · 이번 본문 색인 {}개 기준", v.texts.len());
+        p.note +=
+            "\r\n제목은 첫 문단 후보입니다. 관련본 찾기로 이번 창에서 분석한 교재만 검사해요.";
+    }
+    if q.iter().any(Query::needs_photo) {
+        p.summary += &format!(" · 사진 분석 {}개 기준", v.photos.len());
+        p.note += "\r\n촬영일과 기기는 이번에 해독한 사진에서만 확인해요.";
+    }
+    if v.mode == 84 {
+        p.note += "\r\n사진 분석 후 촬영일:2025-01, 촬영일:미상, 촬영일:충돌 또는 기기:Galaxy로 좁혀 보세요.";
+        if !days.is_empty() {
+            if v.col < 0 {
+                p.items.sort_by(|a, b| a.kind.cmp(&b.kind));
+            }
+            p.note += &format!("\r\n촬영 {}일 · 최근 31일 표시", days.len());
+            for (day, n) in days.iter().rev().take(31) {
+                p.note += &format!("\r\n{day}  {n}장");
+            }
+        }
+    }
     if let Some(old) = base {
         p.note += &format!(
             "\r\n지난 확인 {}",
@@ -445,6 +476,44 @@ mod tests {
         )
     }
     #[test]
+    fn f09_document_filters() {
+        let mut view = View::default();
+        let mut r = entry();
+        let check = |v: &View, s: &str, r: &Entry| Query::parse(s).unwrap().with_view(r, v);
+        assert!(!check(&view, "-본문:검토", &r));
+        Arc::make_mut(&mut view.texts)
+            .insert(Key::from(&r), "도커 입문\ndocker run -p 8080:80".into());
+        assert!(check(&view, "제목:도커 본문:Docker 본문:8080", &r));
+        assert!(!check(&view, "제목:8080", &r));
+        r.meta.changed += 1;
+        assert!(!check(&view, "본문:8080", &r));
+    }
+    #[test]
+    fn f10_photo_filters() {
+        let mut view = View::default();
+        let mut r = entry();
+        let matches = |v: &View, s: &str, r: &Entry| Query::parse(s).unwrap().with_view(r, v);
+        assert!(!matches(&view, "-기기:phone", &r));
+        assert!(Query::parse("촬영일:2023-02-29").is_err());
+        Arc::make_mut(&mut view.photos).insert(
+            Key::from(&r),
+            crate::model::PhotoInfo {
+                taken: "2024-02-29".into(),
+                device: "My Phone".into(),
+                conflict: false,
+            },
+        );
+        assert!(matches(&view, "분석:사진 기기:phone 촬영일:2024-02", &r));
+        Arc::make_mut(&mut view.photos)
+            .get_mut(&Key::from(&r))
+            .unwrap()
+            .conflict = true;
+        assert!(matches(&view, "촬영일:충돌", &r));
+        assert!(!matches(&view, "촬영일:2024", &r));
+        r.meta.changed += 1;
+        assert!(!matches(&view, "분석:사진", &r));
+    }
+    #[test]
     fn f09_f26_filters() {
         let mut b = Book::default();
         let mut r = entry();
@@ -453,21 +522,37 @@ mod tests {
             b.tag(vec![k.clone()], t, true).unwrap();
         }
         let q = Query::parse("ㄷㅋ ext:pdf 태그:소장 tag:docker -분류:검토끝 분류:교재").unwrap();
-        assert!(q.with_book(&r, &b));
+        assert!(q.with_view(
+            &r,
+            &View {
+                book: b.clone(),
+                ..Default::default()
+            }
+        ));
         b.mark(&Scope::default(), vec![k.clone()], 80).unwrap();
-        assert!(!q.with_book(&r, &b));
+        assert!(!q.with_view(
+            &r,
+            &View {
+                book: b.clone(),
+                ..Default::default()
+            }
+        ));
         b.tag(vec![k], "소장", false).unwrap();
-        assert!(
-            Query::parse("-태그:소장 태그:docker")
-                .unwrap()
-                .with_book(&r, &b)
-        );
+        assert!(Query::parse("-태그:소장 태그:docker").unwrap().with_view(
+            &r,
+            &View {
+                book: b.clone(),
+                ..Default::default()
+            }
+        ));
         r.meta.changed += 1;
-        assert!(
-            Query::parse("분류:미분류 분류:미검토")
-                .unwrap()
-                .with_book(&r, &b)
-        );
+        assert!(Query::parse("분류:미분류 분류:미검토").unwrap().with_view(
+            &r,
+            &View {
+                book: b.clone(),
+                ..Default::default()
+            }
+        ));
     }
     #[test]
     fn f01_f02_membership() {
@@ -481,7 +566,20 @@ mod tests {
         b.named("교재", Some("ext:pdf ㄷㅋ | docker".into()), &s, 67)
             .unwrap();
         let q = parse(b.current().unwrap().rule.as_deref()).unwrap();
-        let visible = |b: &Book| b.current().unwrap().reason(&r, &k, &q, b).is_some();
+        let visible = |b: &Book| {
+            b.current()
+                .unwrap()
+                .reason(
+                    &r,
+                    &k,
+                    &q,
+                    &View {
+                        book: b.clone(),
+                        ..Default::default()
+                    },
+                )
+                .is_some()
+        };
         assert!(visible(&b));
         h.apply(&mut b, |b| b.mark(&s, vec![k.clone()], 70))
             .unwrap();
@@ -510,7 +608,7 @@ mod tests {
         assert!(
             b.current()
                 .unwrap()
-                .reason(&r, &Key::from(&r), &[], &b)
+                .reason(&r, &Key::from(&r), &[], &View::default())
                 .is_none()
         );
         s.ids.push(("C:\\".into(), (123, [1; 16])));

@@ -255,7 +255,7 @@ impl App {
             }
             129 => {
                 unsafe {
-                    MessageBoxW(h,wide("모음 이름 칸에 여행을 입력하고 파일을 고른 뒤 도구 더보기에서 태그를 붙이세요.\r\n\r\n검색과 자동 모음에서 태그:여행 또는 -태그:여행을 쓰세요.\r\n분류:미검토, 분류:검토끝, 분류:보호, 분류:사진, 분류:캡처, 분류:교재도 쓸 수 있어요. 분류:미분류는 태그 없는 파일입니다.\r\n공백은 모두 일치, 자동 모음에서 | 양쪽에 공백을 두면 하나라도 일치예요.").as_ptr(),w!("태그와 분류"),MB_OK);
+                    MessageBoxW(h,wide("모음 이름 칸에 여행을 입력하고 파일을 고른 뒤 도구 더보기에서 태그를 붙이세요.\r\n\r\n검색과 자동 모음에서 태그:여행 또는 -태그:여행을 쓰세요.\r\n사진 분석 뒤 촬영일:2025-03, 기기:Galaxy, 관련본 분석 뒤 본문:8080, 제목:도커를 쓸 수 있어요. 제목은 첫 문단 후보예요.\r\n분류:미검토, 분류:검토끝, 분류:보호, 분류:사진, 분류:캡처, 분류:교재도 쓸 수 있어요. 분류:미분류는 태그 없는 파일입니다.\r\n공백은 모두 일치, 자동 모음에서 | 양쪽에 공백을 두면 하나라도 일치예요.").as_ptr(),w!("태그와 분류"),MB_OK);
                 }
                 return Ok(());
             }
@@ -337,8 +337,8 @@ impl App {
                         continue;
                     }
                     match (
-                        old.iter().any(|x| x.with_book(r, &self.v.book)),
-                        q.iter().any(|x| x.with_book(r, &self.v.book)),
+                        old.iter().any(|x| x.with_view(r, &self.v)),
+                        q.iter().any(|x| x.with_view(r, &self.v)),
                     ) {
                         (true, false) => remove += 1,
                         (false, true) => add += 1,
@@ -400,6 +400,8 @@ impl App {
                     })
                 }
             }
+            self.v.photos = Default::default();
+            self.v.texts = Default::default();
             self.j.stop();
             self.j.rows = Arc::default();
             self.j.report = Default::default();
@@ -417,6 +419,8 @@ impl App {
             return Ok(());
         }
         if id == 115 {
+            self.v.photos = Default::default();
+            self.v.texts = Default::default();
             self.j.stop();
             self.display(Arc::default());
             self.due = None;
@@ -446,6 +450,14 @@ impl App {
             return Ok(());
         }
         let dir = location()?;
+        if self
+            .v
+            .roots
+            .iter()
+            .any(|(p, _)| dir.starts_with(p) || p.starts_with(&dir))
+        {
+            return Err("기록 위치와 검사 범위가 겹쳐요. 범위를 좁히고 다시 검사하세요.".into());
+        }
         let ask = |msg: &str| unsafe {
             MessageBoxW(
                 h,

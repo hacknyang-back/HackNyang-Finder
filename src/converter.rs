@@ -296,6 +296,19 @@ pub fn convert(
     if ocr_page.is_some() && probe("--ocr")?.trim().is_empty() {
         return Err("로컬 OCR 언어 미설치".into());
     }
+    let mut available = 0u64;
+    if unsafe {
+        GetDiskFreeSpaceExW(
+            wide(&parent).as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+        || available < 64 << 20
+    {
+        return Err("결과 폴더에 64MiB 이상 여유가 있는지 확인하세요.".into());
+    }
     let dir = parent.join(format!(
         "Finder-{}-{}",
         now(),
@@ -345,6 +358,52 @@ pub fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "독립적으로 Rust 모의 자식 빌드 후 실제 두 파이프로 시험"]
+    fn pipes08() {
+        let exe = crate::check::sandbox().join("mock.exe");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/mock08.rs");
+        assert!(
+            Command::new("rustc")
+                .arg("--edition=2024")
+                .arg(source)
+                .arg("-o")
+                .arg(&exe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let run =
+            |case: &str, pre, c: &Control| request(&exe, &json!({"case":case}), pre, "copy.jpg", c);
+        let c = Control::default();
+        assert_eq!(run("failed", true, &c).unwrap().status, "ok");
+        for (case, want, n) in [
+            ("done", "ok", 1),
+            ("failed", "CONVERSION", 0),
+            ("partial", "PARTIAL", 1),
+        ] {
+            let result = run(case, false, &c).unwrap();
+            assert_eq!((result.status.as_str(), result.files.len()), (want, n));
+        }
+        assert!(run("flood", false, &c).is_err());
+        for case in ["cancel", "hang"] {
+            let c = Control::default();
+            let stopper = c.clone();
+            let signal = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                stopper.cancel();
+            });
+            let clock = Instant::now();
+            let result = run(case, false, &c);
+            signal.join().unwrap();
+            assert!(clock.elapsed() < Duration::from_secs(3));
+            if case == "cancel" {
+                assert_eq!(result.unwrap().status, "CANCELLED");
+            } else {
+                assert!(result.unwrap_err().contains("시간 초과"));
+            }
+        }
+    }
     #[test]
     fn f27_f28_f29() {
         assert!(!enabled());

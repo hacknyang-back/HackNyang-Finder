@@ -7,6 +7,7 @@ use crate::{
     scan::{Control, Entry, Rows},
 };
 pub use photos::analyse;
+pub(crate) use photos::day;
 pub use reader::child;
 use std::sync::Arc;
 const LIMIT: usize = 64 << 20;
