@@ -159,7 +159,13 @@ def busy(exe,root):
         close()
     assert before==snapshot(root)
 
-def endurance(exe,seconds):
+def endurance(exe,seconds,large=False):
+    if large:
+        photos=Path(Path('lab/photos32').read_text().strip())
+        assert photos.parent==Path('lab').resolve() and photos.name.startswith('photos32-')
+        reference=snapshot(photos)
+        assert len(reference)==len({x[-1] for x in reference.values()})==32000
+        print('JPEG 32000개 해시 모두 서로 다름',sum(p.stat().st_size for p in photos.iterdir()),flush=True)
     root=Path(tempfile.mkdtemp(dir='lab')).resolve()
     for n in (0,1):
         (root/f'교재{n}.txt').write_text(f'실습 808{n}:80',encoding='utf8')
@@ -205,6 +211,44 @@ def endurance(exe,seconds):
             now=time.monotonic()
             gap=max(gap,now-prev)
             prev=now
+        if large:
+            g.click(19)
+            g.wait(lambda:g.count()==0)
+            g.put(1,'')
+            g.put(2,photos)
+            discover=time.monotonic()
+            g.click(4)
+            g.wait(lambda:g.count()>0,30)
+            first=time.monotonic()-discover
+            g.wait(lambda:g.count()==32000 and '완료' in g.get(7),90)
+            print('JPEG 이름 첫 결과, 완료 초',first,time.monotonic()-discover,resources(),flush=True)
+            g.click(84)
+            g.wait(lambda:g.count()==32000 and '모아 보기' in g.get(7),30)
+            start_scan=time.monotonic()
+            command(95)
+            g.wait(lambda:'분석 중' in g.get(7))
+            while True:
+                now=time.monotonic()
+                gap=max(gap,now-prev)
+                prev=now
+                msg=g.get(7)
+                assert g.proc.poll() is None
+                print('대량',round(now-t,2),round(gap,2),msg,resources(),flush=True)
+                if '축소 해독' in msg:
+                    print('대량 완료 초',round(now-start_scan,3),msg,flush=True)
+                    g.snap('photos32')
+                    break
+                if now-t>=seconds-90:
+                    g.click(17)
+                    g.wait(lambda:'취소' in g.get(7))
+                    print('대량 시간 한도 중단',flush=True)
+                    break
+                time.sleep(5)
+            g.click(19)
+            g.wait(lambda:g.count()==0)
+            g.put(2,root)
+            g.click(4)
+            g.wait(lambda:g.count()==2 and '완료' in g.get(7))
         while time.monotonic()-t<seconds:
             time.sleep(5)
             now=time.monotonic()
@@ -216,6 +260,7 @@ def endurance(exe,seconds):
     finally:
         close()
     assert before==snapshot(root)
+    if large:assert snapshot(photos)==reference
     print('원본 변동 0')
 
 if __name__=='__main__':
@@ -225,8 +270,8 @@ if __name__=='__main__':
         compare(Path(sys.argv[2]).resolve(),exe)
     elif sys.argv[1]=='quick':
         endurance(exe,0)
-    elif sys.argv[1]=='hour':
-        endurance(exe,3600)
+    elif sys.argv[1] in ['hour','hour32']:
+        endurance(exe,3600,sys.argv[1]=='hour32')
     else:
         lesson(exe)
         busy(exe,Path(Path('lab/corpus').read_text().strip()))

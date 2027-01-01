@@ -52,7 +52,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
                 min.y = 674 * dpi / 96;
             }
             WM_DESTROY => PostQuitMessage(0),
-            WM_SIZE => post(h, 90, 0),
+            WM_SIZE if IsWindowVisible(h) != 0 && w != SIZE_MINIMIZED as usize => post(h, 90, 0),
             WM_DPICHANGED => {
                 let r = &*(l as *const RECT);
                 MoveWindow(h, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
@@ -113,6 +113,9 @@ fn ctl(h: HWND, n: u16) -> HWND {
 
 fn set(h: HWND, n: u16, s: &str) {
     unsafe {
+        if matches!(n, 6 | 7 | 9) && get(h, n) == s {
+            return;
+        }
         SetWindowTextW(ctl(h, n), wide(s).as_ptr());
     }
 }
@@ -479,8 +482,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         pos(25, 16, 145, left - 8, 28);
         pos(8, 14, 248, left - 8, b - 556);
         pos(26, w - right, 145, right - 12, 28);
-        pos(9, w - right, 176, right - 14, b - 341);
-        pos(5, left + 14, 265, w - left - right - 24, b - 429);
+
         let albums = get(h, 63) == "찾기로";
         let simple = !albums && get(h, 117) == "파일 도구";
         for id in 117..=119 {
@@ -488,6 +490,10 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         }
         for id in 64..=89 {
             ShowWindow(ctl(h, id), SW_HIDE);
+        }
+        if !simple {
+            pos(9, w - right, 176, right - 14, b - 341);
+            pos(5, left + 14, 265, w - left - right - 24, b - 429);
         }
         if albums {
             for id in [
@@ -530,7 +536,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                 pos(60, w - 640, 8, 104, 34);
                 pos(62, w - 532, 8, 124, 34);
             }
-        } else {
+        } else if !simple {
             let mut dx = left + 14;
             for (id, len) in [
                 (53, 108),
@@ -634,6 +640,7 @@ struct App {
     saved_roots: Roots,
     due: Option<Instant>,
     busy: bool,
+    progress: Instant,
 }
 
 impl App {
@@ -659,7 +666,11 @@ impl App {
                 stateMask: LVIS_SELECTED | LVIS_FOCUSED,
                 ..Default::default()
             };
-            SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, &clear as *const _ as _);
+            if SendMessageW(list, LVM_GETSELECTEDCOUNT, 0, 0) != 0
+                || SendMessageW(list, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as _) >= 0
+            {
+                SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, &clear as *const _ as _);
+            }
             SendMessageW(list, LVM_SETITEMCOUNT, n, 0);
             InvalidateRect(list, null(), 1);
         }
@@ -1266,7 +1277,11 @@ impl App {
         if self.due.is_some_and(|d| Instant::now() >= d) {
             self.refresh()
         }
-        if self.busy && self.j.done && !self.j.scan.pause.load(Ordering::Relaxed) {
+        let progress = self.progress.elapsed().as_millis() >= 100;
+        if progress {
+            self.progress = Instant::now();
+        }
+        if progress && self.busy && self.j.done && !self.j.scan.pause.load(Ordering::Relaxed) {
             self.status(&format!(
                 "검사 중 · 발견 {}개 · {} 읽음 · {}",
                 self.j.rows.len(),
@@ -1274,7 +1289,8 @@ impl App {
                 self.j.report.summary()
             ));
         }
-        if self.j.analysing && !self.busy && !self.j.scan.pause.load(Ordering::Relaxed) {
+        if progress && self.j.analysing && !self.busy && !self.j.scan.pause.load(Ordering::Relaxed)
+        {
             self.status(&format!(
                 "분석 중 · {} 읽음 · 검색 결과 {}개 · 취소하면 목록을 유지해요.",
                 unit(self.j.analysis.bytes.load(Ordering::Relaxed)),
@@ -1389,7 +1405,7 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION")
             ))
             .as_ptr(),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1240 * GetDpiForSystem() as i32 / 96,
@@ -1423,6 +1439,7 @@ pub fn run() {
             saved_roots: vec![],
             due: None,
             busy: false,
+            progress: Instant::now(),
         };
         app.j.window = h as usize;
         layout(h, false, &mut app.fonts, true);
