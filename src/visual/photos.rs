@@ -235,6 +235,7 @@ impl Print {
 #[derive(Default)]
 struct Index {
     bins: BTreeMap<(usize, u8), Vec<usize>>,
+    fine: BTreeMap<(usize, u16), Vec<usize>>,
     prints: BTreeMap<usize, Print>,
     checked: usize,
     overflow: usize,
@@ -250,6 +251,24 @@ impl Index {
         let r2 = r1.rotated();
         let r3 = r2.rotated();
         let mut near = BTreeSet::new();
+        // 넓은 버킷에서 잘린 후반 자료도 인접한 두 줄이 맞으면 다시 후보로 만난다.
+        for rotation in [&p, &r1, &r2, &r3] {
+            if let Some(other) = rotation.signature() {
+                for n in 0..4 {
+                    if let Some(bin) = self.fine.get(&(n, (other >> (n * 16)) as u16)) {
+                        near.extend(bin.iter().copied());
+                    }
+                }
+            }
+        }
+        for n in 0..4 {
+            let bin = self.fine.entry((n, (bits >> (n * 16)) as u16)).or_default();
+            if bin.len() < 64 {
+                bin.push(i)
+            } else {
+                self.overflow += 1
+            }
+        }
         for rotation in [&r1, &r2, &r3] {
             if let Some(other) = rotation.signature() {
                 for n in 0..8 {
@@ -472,7 +491,8 @@ mod tests {
         );
         assert_eq!(index.prints.len(), 32000);
         assert_eq!(pairs, hits);
-        assert!(hits > 0 && index.overflow > 0);
+        assert_eq!(hits, 1600);
+        assert!(index.overflow > 0);
     }
     #[test]
     fn f13_f16() {
@@ -500,5 +520,21 @@ mod tests {
             x.add(i, p(3));
         }
         assert!(x.overflow > 0);
+        let mut full = Index::default();
+        // 가로 한 줄마다 비트가 다른 조합. 8비트 버킷은 가득 차도 두 줄 조합은 남는다.
+        for i in 0..128 {
+            full.add(
+                i,
+                Print(std::array::from_fn(|j| {
+                    if (j / 8) % 2 == i / 64 {
+                        scene.0[j]
+                    } else {
+                        255 - scene.0[j]
+                    }
+                })),
+            );
+        }
+        full.add(128, scene.clone());
+        assert!(full.add(129, scene.rotated()).contains(&(0, 128)));
     }
 }
