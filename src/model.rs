@@ -131,6 +131,7 @@ impl Page {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub book: crate::collections::Book,
     pub acoustic: bool,
     pub mode: u16,
     pub text: String,
@@ -187,6 +188,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
     p.summary = format!("결과 {}개", found.len());
     p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
     match v.mode {
+        68 | 78 | 79 | 83..=85 => crate::collections::render(&mut p, v, report, &found, c)?,
         11 => crate::space::capacity(&mut p, v, &found),
         13 | 31 | 42 => crate::plan::build(&mut p, v, &found, report, c)?,
         12 => crate::space::pair(&mut p, v, &found, c, !issues.issues.is_empty())?,
@@ -301,9 +303,8 @@ impl Jobs {
         self.stop();
         let (_, empty) = sync_channel(1);
         self.rx = empty;
-        for w in self.workers.drain(..) {
-            let _ = w.join();
-        }
+        // 취소된 자식의 정리는 워커가 맡는다. 창 스레드는 느린 I/O를 기다리지 않는다.
+        self.workers.clear();
     }
     pub fn start(&mut self, roots: Roots) {
         self.stop();
@@ -367,7 +368,11 @@ impl Jobs {
         self.view_id += 1;
         self.filter = Control {
             quiet: self.scan.quiet.clone(),
-            pause: self.scan.pause.clone(),
+            pause: if v.mode == 10 && v.content.is_empty() {
+                Default::default()
+            } else {
+                self.scan.pause.clone()
+            },
             ..Default::default()
         };
         let (c, tx, id, rows, report, gate) = (
@@ -381,7 +386,11 @@ impl Jobs {
         self.workers.retain(|w| !w.is_finished());
         let window = self.window;
         self.workers.push(thread::spawn(move || {
-            let Ok(_guard) = gate.lock() else { return };
+            let quick = v.mode == 10 && v.content.is_empty();
+            let _guard = if quick { None } else { gate.lock().ok() };
+            if !quick && _guard.is_none() {
+                return;
+            }
             if !c.tick(0) {
                 return;
             }

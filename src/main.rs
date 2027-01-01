@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod collections;
 mod digest;
 mod model;
 mod music;

@@ -1,5 +1,7 @@
 //! Win32 메시지 루프. 창 콜백과 작업 결과 처리를 분리한다.
 
+#[path = "ui_collections.rs"]
+mod albums;
 #[path = "ui_viewer.rs"]
 mod viewer;
 use crate::{model::*, scan::*};
@@ -56,7 +58,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             WM_COMMAND => {
                 let id = w as u16;
-                if w >> 16 == 0 || matches!(id, 1 | 36) && (w >> 16) == EN_CHANGE as usize {
+                if id == 65 && w >> 16 == CBN_SELCHANGE as usize {
+                    post(h, 68, 0);
+                } else if w >> 16 == 0 || matches!(id, 1 | 36) && (w >> 16) == EN_CHANGE as usize {
                     post(h, id, 0);
                 }
             }
@@ -213,7 +217,10 @@ fn controls(h: HWND) {
             (4, "범위 추가"),
             (5, ""),
             (6, "검색냥   /   파일 찾기"),
-            (7, "먼저 폴더를 고르거나 여기에 끌어 놓으세요."),
+            (
+                7,
+                "어디에서 찾을까요? 폴더를 고르거나 여기에 끌어 놓으세요.",
+            ),
             (8, ""),
             (9, ""),
             (13, "똑같은 파일 찾기"),
@@ -269,9 +276,41 @@ fn controls(h: HWND) {
             (26, "상세 정보"),
             (27, "이름 · 조건"),
             (28, "폴더 경로"),
+            (63, "모아 보기"),
+            (64, ""),
+            (65, ""),
+            (66, "새 고정 모음"),
+            (67, "새 자동 모음"),
+            (68, "내 모음"),
+            (69, "모음에 넣기"),
+            (70, "여기서 빼기"),
+            (71, "조건대로"),
+            (72, "대표·기준 지정"),
+            (73, "이름 변경"),
+            (74, "복제"),
+            (75, "모음만 삭제"),
+            (76, "되돌리기"),
+            (77, "다시 실행"),
+            (78, "검토함"),
+            (79, "지난번 이후"),
+            (80, "검토 끝"),
+            (81, "나중에"),
+            (82, "여기까지 봤어요"),
+            (83, "종류별 보기"),
+            (84, "사진"),
+            (85, "교재"),
+            (86, "별개 자료"),
+            (87, "도구 더보기"),
+            (88, "조건 바꾸기"),
+            (89, "뒤로"),
         ] {
             let (class, style, ex) = match id {
-                1 | 2 | 36 => (w!("EDIT"), ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE),
+                65 => (
+                    w!("COMBOBOX"),
+                    (CBS_DROPDOWNLIST | CBS_HASSTRINGS) as u32 | WS_VSCROLL,
+                    0,
+                ),
+                1 | 2 | 36 | 64 => (w!("EDIT"), ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE),
                 8 | 9 => (
                     w!("EDIT"),
                     (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL,
@@ -333,6 +372,7 @@ fn controls(h: HWND) {
             w!("폴더를 고른 뒤 범위에 추가하세요") as _,
         );
         SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
+        SendMessageW(ctl(h, 64), EM_SETCUEBANNER, 1, w!("모음 이름 입력") as _);
         SetWindowSubclass(ctl(h, 1), Some(on_edit), 1, 0);
         DragAcceptFiles(h, 1);
     }
@@ -378,7 +418,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                     w!("맑은 고딕"),
                 );
             }
-            for id in 1..=62 {
+            for id in 1..=89 {
                 let a = ctl(h, id);
                 if !a.is_null() {
                     SendMessageW(a, WM_SETFONT, fonts[usize::from(id == 6)] as _, 1);
@@ -433,41 +473,90 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         pos(26, w - right, 145, right - 12, 28);
         pos(9, w - right, 176, right - 14, b - 341);
         pos(5, left + 14, 265, w - left - right - 24, b - 429);
-        let mut dx = left + 14;
-        for (id, len) in [
-            (53, 108),
-            (54, 151),
-            (55, 80),
-            (56, 80),
-            (58, 80),
-            (59, 80),
-            (57, 66),
-        ] {
-            pos(id, dx, 224, len, 34);
-            dx += len + 4;
+        let albums = get(h, 63) == "파일 도구";
+        for id in 64..=89 {
+            ShowWindow(ctl(h, id), SW_HIDE);
         }
-        let mut dx = left + 14;
-        for (id, len) in [(48, 171), (49, 112), (50, 108), (51, 157), (52, 105)] {
-            pos(id, dx, 184, len, 34);
-            dx += len + 4;
-        }
-        pos(13, left + 489, 140, 184, 38);
-        let bw = (w - 28) / 8;
-        for (i, id) in [32, 33, 34, 35, 36, 31, 37, 41].into_iter().enumerate() {
-            pos(id, 14 + bw * i as i32, b - 137, bw - 4, 34);
-        }
+        if albums {
+            for id in [
+                11, 12, 13, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 46, 47, 48, 49, 50,
+                51, 53, 54, 55, 56, 57, 58, 59, 20, 21, 10, 52, 60, 61, 62,
+            ] {
+                ShowWindow(ctl(h, id), SW_HIDE);
+            }
+            let x = left + 14;
+            let room = w - x - right - 12;
+            let row = |ids: &[u16], y: i32| {
+                let step = room / ids.len() as i32;
+                for (i, id) in ids.iter().enumerate() {
+                    pos(*id, x + step * i as i32, y, step - 4, 35)
+                }
+            };
+            row(&[10, 83, 84, 85, 78, 79], 140);
+            let third = room / 3;
+            pos(65, x, 183, third + 24, 280);
+            pos(64, x + third + 29, 183, third - 34, 35);
+            pos(66, x + third * 2, 183, third / 2 - 3, 35);
+            pos(67, x + third * 2 + third / 2, 183, third / 2 - 3, 35);
+            row(&[68, 69, 70, 71, 72], 224);
+            for (n, group) in [[73, 74, 75, 88, 76, 77, 89], [80, 81, 82, 86, 21, 52, 87]]
+                .iter()
+                .enumerate()
+            {
+                let bw = (w - 28) / 7;
+                for (i, id) in group.iter().enumerate() {
+                    pos(*id, 14 + bw * i as i32, b - 137 + n as i32 * 46, bw - 4, 35)
+                }
+            }
+            if header > 0 {
+                for (i, id) in [49, 60, 62].iter().enumerate() {
+                    let bw = (w - 28) / 6;
+                    pos(*id, 16 + i as i32 * bw, 8, bw - 4, 34)
+                }
+            } else {
+                pos(49, w - 748, 8, 104, 34);
+                pos(60, w - 640, 8, 104, 34);
+                pos(62, w - 532, 8, 124, 34);
+            }
+        } else {
+            let mut dx = left + 14;
+            for (id, len) in [
+                (53, 108),
+                (54, 151),
+                (55, 80),
+                (56, 80),
+                (58, 80),
+                (59, 80),
+                (57, 66),
+            ] {
+                pos(id, dx, 224, len, 34);
+                dx += len + 4;
+            }
+            let mut dx = left + 14;
+            for (id, len) in [(48, 171), (49, 112), (50, 108), (51, 157), (52, 105)] {
+                pos(id, dx, 184, len, 34);
+                dx += len + 4;
+            }
+            pos(13, left + 489, 140, 184, 38);
+            let bw = (w - 28) / 8;
+            for (i, id) in [32, 33, 34, 35, 36, 31, 37, 41].into_iter().enumerate() {
+                pos(id, 14 + bw * i as i32, b - 137, bw - 4, 34);
+            }
 
-        pos(10, left + 14, 140, 108, 38);
-        pos(11, left + 126, 140, 222, 38);
-        pos(12, left + 352, 140, 133, 38);
-        for (i, id) in [15, 16, 17, 18, 19].into_iter().enumerate() {
-            pos(id, 14, b - 302 + 33 * i as i32, left - 8, 31);
+            pos(10, left + 14, 140, 108, 38);
+            pos(11, left + 126, 140, 222, 38);
+            pos(12, left + 352, 140, 133, 38);
+            for (i, id) in [15, 16, 17, 18, 19].into_iter().enumerate() {
+                pos(id, 14, b - 302 + 33 * i as i32, left - 8, 31);
+            }
+            let span = (w - 28) / 8;
+            for (i, id) in [20, 21, 39, 38, 40, 42, 46, 47].into_iter().enumerate() {
+                pos(id, 14 + span * i as i32, b - 91, span - 4, 35);
+            }
+            pos(43, 14 + 4 * bw, b - 158, bw, 21);
         }
-        let span = (w - 28) / 8;
-        for (i, id) in [20, 21, 39, 38, 40, 42, 46, 47].into_iter().enumerate() {
-            pos(id, 14 + span * i as i32, b - 91, span - 4, 35);
-        }
-        pos(43, 14 + 4 * bw, b - 158, bw, 21);
+        pos(63, 14, 140, left - 8, 34);
+        pos(25, 16, 0, 0, 0);
         pos(7, 16, b - 48, w - 30, 46);
         for (i, x) in [190, 100, 120, 150, 450].into_iter().enumerate() {
             SendMessageW(
@@ -481,6 +570,9 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
 }
 
 struct App {
+    history: crate::collections::History,
+    back: Option<albums::Back>,
+    restore: Option<albums::Selection>,
     h: HWND,
     j: Jobs,
     v: View,
@@ -514,6 +606,13 @@ impl App {
         }
     }
     fn start(&mut self) {
+        self.back = None;
+        self.restore = None;
+        if self.v.mode >= 48 {
+            self.v.mode = 10;
+            self.v.text = get(self.h, 1).to_string_lossy().into_owned();
+            self.v.content.clear();
+        }
         self.v.keep.clear();
         self.v.omit.clear();
         self.v.selected.clear();
@@ -566,20 +665,9 @@ impl App {
             };
             match id {
                 1 => {
-                    if self.v.mode >= 48 {
-                        self.j.filter.cancel();
-                        self.j.view_id += 1;
-                        self.busy = false;
-                        self.due = None;
-                        self.display(Arc::default());
-                        self.status(if self.v.mode >= 60 {
-                            "파일 찾기를 눌러 비교할 파일을 다시 선택하세요."
-                        } else if self.v.mode == 53 {
-                            "파일 찾기를 눌러 음악을 다시 선택하세요."
-                        } else {
-                            "입력한 글자로 찾으려면 문서 속 글자 찾기를 누르세요."
-                        });
-                        return;
+                    if matches!(self.v.mode, 49 | 53 | 60 | 61 | 48 | 50 | 95..=110) {
+                        self.v.mode = 10;
+                        self.v.selected.clear();
                     }
                     self.v.text = get(h, 1).to_string_lossy().into();
                     self.v.content.clear();
@@ -884,7 +972,13 @@ impl App {
                         self.status("그림 비교나 영상 비교를 먼저 하세요.")
                     }
                 }
+                63..=89 => {
+                    if let Err(e) = self.collection(id, &p) {
+                        self.status(&e)
+                    }
+                }
                 48..=50 | 53 | 60 | 61 => {
+                    self.remember(&p);
                     self.v.selected.clear();
                     if matches!(id, 49 | 53 | 60 | 61) {
                         let mut indices = selected(h);
@@ -960,6 +1054,7 @@ impl App {
                 90 | 91 => layout(h, self.big, &mut self.fonts, id == 91),
                 92 => self.status("끌어온 폴더를 확인하고 범위 추가를 누르세요."),
                 93 => {
+                    self.restore = Some(albums::selection(h, &p));
                     self.v.desc = self.v.col == arg && !self.v.desc;
                     self.v.col = arg;
                     self.refresh()
@@ -967,6 +1062,8 @@ impl App {
                 94 => {
                     if let Some(&i) = selected(h).first() {
                         set(h, 9, &p.detail(i))
+                    } else {
+                        set(h, 9, &p.note)
                     }
                 }
                 _ => (),
@@ -1014,7 +1111,10 @@ impl App {
                                 unit(self.j.filter.bytes.load(Ordering::Relaxed)),
                                 p.summary
                             ));
-                            self.display(p)
+                            self.display(p.clone());
+                            if let Some(s) = self.restore.take() {
+                                s.apply(self.h, &p)
+                            }
                         }
                         Err(e) => {
                             self.display(Arc::default());
@@ -1054,7 +1154,7 @@ pub fn run() {
             0,
             wc.lpszClassName,
             wide(format!(
-                "검색냥  ·  파일 찾기와 정리 미리보기   {}",
+                "검색냥 08 개발판  ·  파일 찾기와 가상 모음   {}",
                 env!("CARGO_PKG_VERSION")
             ))
             .as_ptr(),
@@ -1073,6 +1173,9 @@ pub fn run() {
         }
         controls(h);
         let mut app = App {
+            history: Default::default(),
+            back: None,
+            restore: None,
             h,
             j: Jobs::default(),
             v: View {
@@ -1114,7 +1217,13 @@ pub fn run() {
                     viewer::close();
                     continue;
                 }
-            } else if msg.message == WM_KEYDOWN && !(msg.hwnd == ctl(h, 1) && composing(msg.hwnd)) {
+            } else if msg.message == WM_SYSKEYDOWN
+                && msg.wParam == VK_LEFT as usize
+                && !composing(msg.hwnd)
+            {
+                app.command(89, 0);
+                continue;
+            } else if msg.message == WM_KEYDOWN && !composing(msg.hwnd) {
                 let ctrl = GetKeyState(VK_CONTROL as _) < 0;
                 match msg.wParam {
                     70 if ctrl => {
@@ -1130,8 +1239,12 @@ pub fn run() {
                         continue;
                     }
                     13 => {
-                        if GetFocus() == ctl(h, 1) {
+                        if GetFocus() == ctl(h, 64) {
+                            app.command(66, 0)
+                        } else if GetFocus() == ctl(h, 1) {
                             app.command(if app.v.mode == 48 { 48 } else { 10 }, 0)
+                        } else {
+                            SendMessageW(GetFocus(), BM_CLICK, 0, 0);
                         }
                         continue;
                     }
@@ -1159,7 +1272,7 @@ fn p03_dpi_layout() {
             dwICC: ICC_LISTVIEW_CLASSES,
         });
         let mut fonts = [null_mut(); 2];
-        for dpi in [96, 120, 144, 192, 240] {
+        for dpi in [96, 120, 144, 168, 192, 240] {
             for logical in [870, 873, 1061, 1120, 1121, 1159, 1160, 1224] {
                 let width = logical * dpi / 96;
                 let height = 730 * dpi / 96;
@@ -1211,7 +1324,7 @@ fn p03_dpi_layout() {
                     SelectObject(dc, old);
                     ReleaseDC(title, dc);
                     let mut rects = vec![];
-                    for id in 1..=62 {
+                    for id in 1..=89 {
                         let a = ctl(h, id);
                         if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
                             continue;
