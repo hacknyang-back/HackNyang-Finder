@@ -1,5 +1,61 @@
 # 검색냥 빌드와 시험
 
+## 08 로컬 개발 검증
+
+감사 기준 cbadbede16a8ae91daf7d30856b8343bd6e88241에서 시작한 feature/finder-08-virtual-collections에서 진행했습니다. 아래 과거 main 전환·공개 절차는 이번 단계에 적용하지 않습니다. Windows x64에서 현재 코드 커밋을 빈 C 시험 작업본에만 로컬 복제합니다. 다른 저장소와 target, dist, lab을 공유하지 않습니다.
+
+- 아래 기존 잠금·오프라인 절차로 fmt, check --tests, Clippy 두 구성, 일반 Rust 시험, HWP_FIXTURE와 독립 복원, 고지, 영상 제외·포함 빌드, final_check.py 기본과 --performance를 순서대로 실행합니다. 로컬 시험 ZIP은 기존 final_check 전용입니다. 고지 스크립트가 생성한 내용에 차이가 없는지 확인합니다. 현재 사용자 DPAPI를 쓸 수 있는 정상 Windows 세션이 필요합니다.
+- 아래 명령은 새 시험 작업본 루트에서 하나씩 실행합니다. PowerShell에서 네이티브 명령 바로 뒤에 if ($LASTEXITCODE -ne 0) { throw '검사 중단' }을 적용합니다. TEMP, TMP는 작업본 아래 lab/tmp에 두고 PYTHONUTF8을 1로 둡니다. CPU, 물리·커밋 여유와 디스크 가용량을 먼저 확인합니다. 실행 중인 다른 시험이 끝날 때까지 기다립니다.
+- tools/scenes.ps1은 시험용 파일만 새 하위 폴더에 생성합니다. 개발 시드 12000, 평가 시드 203000입니다. 최종 자료로 조정할 경우 새 평가군이 필요합니다. tools/score08.py는 별도 채점기입니다.
+
+~~~powershell
+$case = & .\tools\scenes.ps1 -Final
+$case | Set-Content -Encoding ascii lab/corpus
+cargo test --locked --offline accuracy08 -- --ignored --nocapture
+if ($LASTEXITCODE) { throw '정확도' }
+python tools/score08.py lab/pairs.tsv
+if ($LASTEXITCODE) { throw '채점' }
+cargo test --locked --offline pipes08 -- --ignored --nocapture
+if ($LASTEXITCODE) { throw '격리 파이프' }
+$exe = (Resolve-Path target/release/HackNyangFinder.exe).Path
+python tools/collections08.py $exe
+if ($LASTEXITCODE) { throw '모음' }
+foreach ($script in 'contract08','audit08','cases08') {
+    python "tools/$script.py"
+    if ($LASTEXITCODE) { throw $script }
+}
+foreach ($mode in 'quick','active') {
+    python tools/measure08.py $mode
+    if ($LASTEXITCODE) { throw $mode }
+}
+python tools/compare08.py aux
+if ($LASTEXITCODE) { throw '보조 작업' }
+~~~
+
+10만 건 성능 검사에서 만든 최적화된 Rust 시험 실행 파일에 --ignored feature_scale08 --nocapture를 전달하면 특징 크기별 시험을 별도로 실행합니다. 07 검증본과 08 검증본을 준비한 뒤 다음 비교 도구를 사용합니다.
+
+| 도구 | 입력과 의미 |
+|---|---|
+| python tools/measure08.py compare | 끝에 07 앱 EXE 경로를 추가합니다. 같은 1만 개 표본에서 7회 시작 및 5회차 재검색을 번갈아 잽니다. |
+| python tools/compare08.py index | 07과 08의 최적화된 Rust 시험 EXE 경로를 순서대로 추가합니다. 한 회차당 96개 질의를 5회 교대합니다. |
+| python tools/job08.py | 07 앱 EXE 경로를 추가합니다. 시험용 Job으로 두 앱과 각각의 자식 비용을 합산합니다. |
+| python tools/measure08.py hour | 실제 60분입니다. 유휴 3구간, 100회 상호작용과 이후 관찰을 분리합니다. 관측 공백을 확인합니다. |
+
+추가 검사로 python tools/review08.py를 사용합니다. 정확도 검사 직전에는 python tools/independent08.py before로 독립 표본 목록을 새로 고정하고 채점 후에는 같은 스크립트의 after로 검증합니다. 이전 목록을 덮어쓰지 않습니다.
+
+장시간 실파일 검사에는 아래 명령을 씁니다. 기존 hour와 중복 실행하지 않습니다. 자료 생성 뒤 첫 검사는 전체 해시를 구하므로 60분 창 관찰은 그 다음에 시작합니다.
+
+~~~powershell
+$photos = & .\tools\photos32.ps1
+$photos | Set-Content -Encoding ascii lab/photos32
+python -u tools/measure08.py hour32
+if ($LASTEXITCODE) { throw '장시간 관찰' }
+~~~
+
+앱 대상은 항상 검증 작업본의 target/release/HackNyangFinder.exe입니다. 다른 CLI·실제 사진·개인 교재·백업 폴더는 등록하지 마세요. 결과와 캡처는 lab에만 둡니다. [실측과 한계](CHECK08.md)를 함께 확인하세요.
+
+## 기존 절차
+
 사용할 때는 [시작 안내](START.md)를 따라 ZIP만 풀면 됩니다. 이 문서는 직접 빌드하거나 시험을 다시 실행할 때 쓰세요.
 
 ## 준비
