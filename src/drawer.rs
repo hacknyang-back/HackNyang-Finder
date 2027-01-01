@@ -33,6 +33,8 @@ pub struct Work {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Draft {
+    #[serde(default)]
+    pub favorite: bool,
     pub name: String,
     pub uid: u128,
     pub items: Vec<Arc<Pick>>,
@@ -110,6 +112,24 @@ impl Desk {
             .find(|e| e.uid == uid)
             .map(Arc::as_ref)
     }
+    pub fn edition(&self, input: &str) -> Result<&Arc<Plan>> {
+        let uid = self.work.current()?.uid;
+        let number = if input.is_empty() {
+            None
+        } else {
+            Some(
+                input
+                    .trim_end_matches('판')
+                    .parse::<usize>()
+                    .map_err(|_| "이름 칸에 판 번호를 입력하거나 비워 두세요.")?,
+            )
+        };
+        self.editions
+            .iter()
+            .rev()
+            .find(|p| p.uid == uid && number.is_none_or(|n| p.number == n))
+            .ok_or_else(|| "이 서랍에 해당 판이 없어요. 작업 이력에서 번호를 확인하세요.".into())
+    }
     pub fn event(&mut self, text: String) {
         self.log.push(format!("{} · {text}", stamp(now())));
         if self.log.len() > 100 {
@@ -149,7 +169,7 @@ impl Work {
     }
     pub fn rename(&mut self, name: String) -> Result<()> {
         if name.trim().is_empty()
-            || name.len() > 300
+            || name.chars().count() > 100
             || name.chars().any(char::is_control)
             || self
                 .drawers
@@ -160,6 +180,22 @@ impl Work {
             return Err("다른 서랍 이름을 100자 이내로 입력하세요.".into());
         }
         self.edit()?.name = name;
+        Ok(())
+    }
+    pub fn reconnect(&mut self, uid: u128, old: &Key, to: &Pick) -> Result<()> {
+        let d = self.edit()?;
+        if d.uid != uid || d.items.iter().any(|p| p.key.path == to.key.path) {
+            return Err("원래 서랍을 선택하고 아직 담지 않은 다른 파일을 고르세요.".into());
+        }
+        let slot = d
+            .items
+            .iter_mut()
+            .find(|p| &p.key == old)
+            .ok_or("선택을 다시 확인하세요.")?;
+        let p = Arc::make_mut(slot);
+        p.key = to.key.clone();
+        p.origin = "직접 다시 연결".into();
+        p.teacher |= to.teacher;
         Ok(())
     }
     pub fn add(&mut self, items: Vec<Arc<Pick>>) -> Result<usize> {
@@ -196,6 +232,30 @@ impl Plan {
     }
     pub fn size(&self) -> u64 {
         self.parts.iter().map(|p| p.pick.key.size).sum()
+    }
+    pub fn checklist(&self) -> String {
+        let mut count = 0;
+        let mut example = String::new();
+        let mut long = 0;
+        let base = wide(self.output(true)).len();
+        for p in &self.parts {
+            if base + wide(&p.rel).len() > 260 {
+                long += 1
+            }
+            let note = attention(p);
+            if !note.is_empty() {
+                count += 1;
+                if count <= 3 {
+                    example += &format!(
+                        "\r\n{} · {note}",
+                        show(&p.rel).chars().take(80).collect::<String>()
+                    )
+                }
+            }
+        }
+        format!(
+            "직접 검수 {count}개 · 긴 경로 {long}개(일부 앱 제한){example}\r\n실행·외부 연결·개인정보 제거 검증은 하지 않아요."
+        )
     }
     pub fn summary(&self) -> String {
         format!(
@@ -284,6 +344,56 @@ pub fn change(old: Option<&Part>, part: &Part) -> String {
         ),
         None => "새로 들어옴".into(),
     }
+}
+pub fn attention(p: &Part) -> String {
+    let ext = p
+        .rel
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    let mut notes = vec![];
+    if p.unknown > 0 {
+        notes.push("외부·동적 등 미확인")
+    }
+    if matches!(
+        ext.as_str(),
+        "exe"
+            | "scr"
+            | "bat"
+            | "cmd"
+            | "com"
+            | "ps1"
+            | "js"
+            | "vbs"
+            | "lnk"
+            | "url"
+            | "msi"
+            | "sh"
+            | "py"
+            | "hta"
+            | "docm"
+            | "xlsm"
+    ) {
+        notes.push("실행 가능 · 배포 전 검토")
+    }
+    if matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "heic" | "png" | "webp" | "tiff" | "mov" | "mp4"
+    ) {
+        notes.push("위치 등 메타데이터 확인")
+    }
+    if matches!(ext.as_str(), "zip" | "7z" | "rar" | "gz" | "tar") {
+        notes.push("압축 내부 미확인")
+    }
+    let name = show(&p.rel).to_lowercase();
+    if ["해설", "풀이", "solution", "정답"]
+        .iter()
+        .any(|s| name.contains(s))
+    {
+        notes.push("해설 가능성 · 포함 여부 확인")
+    }
+    notes.join(" · ")
 }
 pub fn prepare(
     desk: &Desk,
@@ -446,6 +556,14 @@ pub fn prepare(
                     evidence(&part.sha),
                     part.unknown
                 );
+                let note = attention(&part);
+                if !note.is_empty() {
+                    line.detail += &format!("\r\n직접 검수 · {note}");
+                    if student {
+                        line.kind += " · 직접 검수";
+                    }
+                }
+                line.size = part.pick.key.size;
                 paths.insert(path, plan.parts.len());
                 plan.parts.push(part)
             }
@@ -567,7 +685,7 @@ pub fn prepare(
     );
     page.note = format!(
         "{location}\r\n{}\r\n{WARNING}\r\n강사용은 표시하고 제외하세요. 변경은 서랍에서 현재 파일로 확인하세요.",
-        page.summary
+        format_args!("{}\r\n{}", page.summary, plan.checklist())
     );
     Ok(Review {
         plan,

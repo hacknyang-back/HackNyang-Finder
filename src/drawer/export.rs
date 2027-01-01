@@ -326,6 +326,56 @@ impl Plan {
         }
         Ok(pins)
     }
+    // 확정 사본 검수는 원본 파일을 열거나 사본을 보충하지 않는다.
+    pub fn audit(
+        &self,
+        scope: &Scope,
+        c: &Control,
+        progress: &std::sync::atomic::AtomicUsize,
+    ) -> Result<()> {
+        require(self.finished != 0 && self.verified != 0, TARGET)?;
+        let _parents = self.verify_layout(scope)?;
+        let base = self.output(true);
+        let dir = pin(&base, false)?;
+        require(Some(meta(&dir).map_err(err)?.id) == self.stage_id, TARGET)?;
+        self.verify_copy(&base, c, progress, 0, scope)
+    }
+    fn verify_copy(
+        &self,
+        base: &Path,
+        c: &Control,
+        progress: &std::sync::atomic::AtomicUsize,
+        offset: usize,
+        scope: &Scope,
+    ) -> Result<()> {
+        let watch = Watch::start(&vec![(base.to_owned(), Role::Target)]);
+        require(!watch.failed(), TARGET)?;
+        check_tree(base, &self.allowed(), c)?;
+        for (i, p) in self.parts.iter().enumerate() {
+            let verify = || -> Result<()> {
+                require(c.tick(0), "검수 취소")?;
+                let _dirs = pin_below(base, p.rel.parent().ok_or(PATH)?, false)?;
+                let mut file = open(&base.join(&p.rel), true).map_err(err)?;
+                content(&mut file, p, c, TARGET)?;
+                let (links, n) = references(&p.rel, &mut file, p.pick.key.size)?;
+                require(
+                    links == p.links && n == p.unknown,
+                    "사본의 교재 참조가 달라졌어요.",
+                )
+            };
+            verify().map_err(|e| format!("{} · {e}", show(&p.rel)))?;
+            progress.store(offset + i + 1, Ordering::Relaxed);
+        }
+        require(c.tick(0), "확정 전 취소")?;
+        validated(scope)?;
+        require(!watch.changed() && !watch.failed(), TARGET)
+    }
+    fn allowed(&self) -> HashSet<PathBuf> {
+        self.parts
+            .iter()
+            .flat_map(|x| x.rel.ancestors().map(Path::to_owned))
+            .collect()
+    }
     pub fn begin(&mut self, scope: &Scope) -> Result<()> {
         let _pins = self.verify_layout(scope)?;
         require(
@@ -354,57 +404,38 @@ impl Plan {
         let base = if complete { &final_path } else { &stage };
         let dir = pin(base, !complete)?;
         require(Some(meta(&dir).map_err(err)?.id) == self.stage_id, TARGET)?;
-        let allowed = self
-            .parts
-            .iter()
-            .flat_map(|x| x.rel.ancestors().map(Path::to_owned))
-            .collect::<HashSet<_>>();
-        check_tree(base, &allowed, c)?;
+        check_tree(base, &self.allowed(), c)?;
         self.copied = 0;
         self.reused = 0;
         self.checked = 0;
         for (i, p) in self.parts.iter().enumerate() {
             require(c.tick(0), "복사 취소")?;
-            let key = &p.pick.key;
-            let (_pins, mut src) = source(key)?;
-            let before = meta(&src).map_err(err)?;
-            let _dirs = pin_below(base, p.rel.parent().ok_or(PATH)?, !complete)?;
-            let path = base.join(&p.rel);
-            if path.try_exists().map_err(err)? {
-                content(&mut src, p, c, CHANGED)?;
-                content(&mut open(&path, true).map_err(err)?, p, c, TARGET)?;
-                self.reused += key.size;
-            } else {
-                require(!complete, TARGET)?;
-                space(&self.parent, key.size)?;
-                copy_one(&self.parent, &mut src, &path, p, c)?;
-                self.copied += key.size;
-            }
-            require(meta(&src).map_err(err)? == before, CHANGED)?;
+            let mut copy = || -> Result<()> {
+                let key = &p.pick.key;
+                let (_pins, mut src) = source(key)?;
+                let before = meta(&src).map_err(err)?;
+                let _dirs = pin_below(base, p.rel.parent().ok_or(PATH)?, !complete)?;
+                let path = base.join(&p.rel);
+                if path.try_exists().map_err(err)? {
+                    content(&mut src, p, c, CHANGED)?;
+                    content(&mut open(&path, true).map_err(err)?, p, c, TARGET)?;
+                    self.reused += key.size;
+                } else {
+                    require(!complete, TARGET)?;
+                    space(&self.parent, key.size)?;
+                    copy_one(&self.parent, &mut src, &path, p, c)?;
+                    self.copied += key.size;
+                }
+                require(meta(&src).map_err(err)? == before, CHANGED)?;
+                Ok(())
+            };
+            copy().map_err(|e| format!("{} · {e}", show(&p.rel)))?;
             self.checked = i + 1;
             progress.store(i + 1, Ordering::Relaxed);
             #[cfg(test)]
             interrupt(&(i + 1).to_string());
         }
-        let watch = Watch::start(&vec![(base.clone(), Role::Target)]);
-        require(!watch.failed(), TARGET)?;
-        // 내보낼 집합을 다시 열어 내용과 각 교재의 직접 연결을 확인한다.
-        check_tree(base, &allowed, c)?;
-        for (i, p) in self.parts.iter().enumerate() {
-            let _dirs = pin_below(base, p.rel.parent().ok_or(PATH)?, false)?;
-            let mut file = open(&base.join(&p.rel), true).map_err(err)?;
-            content(&mut file, p, c, TARGET)?;
-            let (links, n) = references(&p.rel, &mut file, p.pick.key.size)?;
-            require(
-                links == p.links && n == p.unknown,
-                "사본의 교재 참조가 달라졌어요.",
-            )?;
-            progress.store(self.parts.len() + i + 1, Ordering::Relaxed)
-        }
-        require(c.tick(0), "확정 전 취소")?;
-        validated(scope)?;
-        require(!watch.changed(), TARGET)?;
-        drop(watch);
+        self.verify_copy(base, c, progress, self.parts.len(), scope)?;
         if !complete {
             publish(&dir, &final_path)?
         }

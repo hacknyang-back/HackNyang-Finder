@@ -270,3 +270,53 @@ fn f05_changed_same_size_time_and_collision() {
         b"untouched"
     );
 }
+
+#[test]
+fn copy_check_never_repairs_or_runs() {
+    let (root, mut d, rows, v) = suite(3);
+    let mut p = plan(&root, &d, rows, &v);
+    let scope = d.scope.as_ref().unwrap();
+    run(&mut p, scope).unwrap();
+    let check = || p.audit(scope, &Default::default(), &Default::default());
+    fs::rename(root.join("교재\\0.txt"), root.join("교재\\바뀜.txt")).unwrap();
+    check().unwrap();
+    let base = p.output(true).join("자료01");
+    fs::write(base.join("1.txt"), "xyz").unwrap();
+    assert!(check().unwrap_err().contains("1.txt"));
+    assert_eq!(fs::read(base.join("1.txt")).unwrap(), b"xyz");
+    fs::rename(base.join("1.txt"), root.join("사본 옮김.txt")).unwrap();
+    assert!(check().unwrap_err().contains("1.txt"));
+    assert!(!base.join("1.txt").exists());
+    fs::write(base.join("1.txt"), "001").unwrap();
+    fs::write(base.join("외부.cmd"), "extra").unwrap();
+    assert!(check().is_err());
+    d.editions.push(Arc::new(p));
+    assert!(d.edition("1판").is_ok() && d.edition("2").is_err());
+}
+
+#[test]
+fn reconnect_retains_exclusions_and_never_merges() {
+    let (root, mut d, _, v) = suite(3);
+    let w = &mut d.work;
+    let uid = w.current().unwrap().uid;
+    let old = w.current().unwrap().items[0].key.clone();
+    let existing = w.current().unwrap().items[1].clone();
+    let slot = Arc::make_mut(&mut w.edit().unwrap().items[0]);
+    slot.teacher = true;
+    slot.omit = true;
+    assert!(w.reconnect(uid, &old, &existing).is_err());
+    let path = root.join("교재\\새이름.txt");
+    fs::rename(&old.path, &path).unwrap();
+    let (rows, _) = collect(&v.roots);
+    let to = pick(
+        rows.iter().find(|r| r.path == path).unwrap(),
+        "선택",
+        &v.book,
+    )
+    .unwrap();
+    assert!(w.reconnect(uid + 1, &old, &to).is_err());
+    w.reconnect(uid, &old, &to).unwrap();
+    let slot = &w.current().unwrap().items[0];
+    assert!(slot.teacher && slot.omit && slot.key.path == path);
+    assert_eq!(w.current().unwrap().items.len(), 3);
+}
