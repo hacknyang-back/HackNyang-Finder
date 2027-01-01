@@ -7,6 +7,13 @@ k=C.windll.kernel32
 g=C.windll.gdi32
 u.SetProcessDPIAware()
 # x64 핸들과 포인터를 Python 기본 32비트 정수로 자르지 않는다.
+u.GetDC.argtypes=[W.HWND]
+u.GetDC.restype=W.HDC
+u.ReleaseDC.argtypes=[W.HWND,W.HDC]
+g.CreateCompatibleBitmap.argtypes=[W.HDC,C.c_int,C.c_int]
+g.CreateCompatibleBitmap.restype=W.HANDLE
+g.GetPixel.argtypes=[W.HDC,C.c_int,C.c_int]
+g.GetPixel.restype=W.DWORD
 g.CreateCompatibleDC.argtypes=[W.HDC]
 g.CreateCompatibleDC.restype=W.HDC
 g.CreateDIBSection.argtypes=[W.HDC,C.c_void_p,W.UINT,C.POINTER(C.c_void_p),W.HANDLE,W.DWORD]
@@ -53,7 +60,7 @@ def done(s='완료'):
     time.sleep(.105)
     wait(lambda:s in get(7))
     print(get(7),count())
-def snap(name,mask=True,*,client_only=False):
+def snap(name,mask=True,*,client_only=False,public_columns=False):
     time.sleep(.15)
     pid=W.DWORD()
     assert h and u.GetWindowThreadProcessId(h,C.byref(pid)) and pid.value==proc.pid
@@ -90,7 +97,15 @@ def snap(name,mask=True,*,client_only=False):
             if target and u.IsWindowVisible(target):
                 assert u.GetWindowRect(target,C.byref(r))
                 u.MapWindowPoints(0,h,C.byref(r),2)
-                if n==5:r.left+=558
+                if n==5:
+                    if public_columns:
+                        # 공개용 합성 수업 화면에서 경로 앞의 열만 표시한다.
+                        assert not u.GetScrollPos(target,0)
+                        widths=[u.SendMessageW(target,4125,i,0) for i in range(4)]
+                        assert min(widths)>0
+                        r.left+=sum(widths)
+                    else:
+                        r.left+=558
                 if r.left<r.right:
                     assert g.PatBlt(m,r.left,r.top,r.right-r.left,r.bottom-r.top,0x00ff0062)
         g.GdiFlush()
