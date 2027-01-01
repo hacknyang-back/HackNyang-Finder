@@ -1,14 +1,14 @@
 # 검색냥 빌드와 시험
 
-## 08 시험판 후보의 재검증
+## v0.5.0-preview.1 재현과 재다운로드 검사
 
-시험한 제품과 패키지 입력은 `2589ada2ba6d838623ea268507f2e399f6818778`입니다. 공개 소스는 `feature/finder-08-virtual-collections`에 있습니다. 기존 main 전환 안내는 07용입니다. 기존 작업 폴더나 설치본에 덮어쓰지 마세요.
+장시간 시험 대상의 제품·패키지 입력은 f383acedb22db9ed93696b8aad5f9d679801d398입니다. 캡처 도구 보완은 94c4af5입니다. 아래에서는 발행 태그를 별도 복제합니다. 기존 main 전환 안내는 07용입니다. 기존 작업 폴더나 설치본에 덮어쓰지 마세요.
 
 ~~~powershell
-git clone --single-branch --branch feature/finder-08-virtual-collections https://github.com/hacknyang-back/HackNyang-Finder.git Finder08-check
+git clone --single-branch --branch v0.5.0-preview.1 https://github.com/hacknyang-back/HackNyang-Finder.git Finder08-check
 Set-Location Finder08-check
 git status --short --branch
-git diff --exit-code 2589ada2ba6d838623ea268507f2e399f6818778 HEAD -- src Cargo.toml Cargo.lock app.manifest build.rs START.md tools/build.py tools/codec.cmd tools/package.py
+git diff --exit-code f383acedb22db9ed93696b8aad5f9d679801d398 HEAD -- src .cargo Cargo.toml Cargo.lock app.manifest build.rs START.md LICENSE NOTICE.txt tools/build.py tools/codec.cmd tools/package.py
 New-Item -ItemType Directory lab/tmp, lab/results/E, lab/results/08, lab/final
 $env:TEMP = $env:TMP = "$pwd\lab\tmp"
 $env:PYTHONUTF8 = "1"
@@ -20,6 +20,21 @@ $env:PYTHONUTF8 = "1"
 - 추가로 `python tools/product08.py`는 긴 한글 경로·즐겨찾기·재연결·판별 비교를, `python tools/identity08.py`는 준비와 확인 사이의 실제 NTFS 디렉터리 교체를 검증합니다. `python tools/delivery08.py`는 이 작업본에서 직접 만든 ZIP을 새 폴더에 풀고 해시와 버전을 확인한 뒤 새 프로세스에서 두 번째 판만 검사합니다. 이 세 도구는 기존 사용자 파일을 인자로 요구하지 않습니다.
 - 아래 final_check.py와 --performance를 순서대로 실행합니다. measure08.py compare의 인자는 감사 기준, 08 1차, 08 서랍판의 기본 EXE 세 개입니다. 현재 빌드는 자동으로 마지막에 추가됩니다. compare08.py index에는 같은 순서에 현재판까지 더해 네 개의 최적화된 시험 EXE를 넘깁니다. 사진 32,000장 생성과 hour32는 다른 부하 시험 종료 후에만 실행합니다.
 - 이전 결과와 이번 결과를 구별합니다. [시험표](CHECK08.md)에 실물 장치·입력기·다른 Windows 환경의 남은 검증과 패키지별 해시를 기록했습니다. 아래의 기존 단계별 기록은 당시 버전에 대한 설명입니다.
+
+### 최종판의 추가 확인
+
+- 일반 시험에서 drawer::tests::protected_restart와 memory::tests::f04_f05_protected_snapshot을 확인합니다. 기록 폴더는 저장소 아래의 고유 시험 경로입니다. 실제 계정의 검색냥 기록을 삭제하거나 교체하지 마세요.
+- 사진 격자 검사는 python tools/tiles08.py로 실행합니다. x64의 DC와 비트맵 핸들을 전달하는 검사입니다. 색상 135개와 선택 경로를 대조합니다. 한 시간 검사는 아래 생성 절차 뒤 Python 표준 출력의 UTF-8을 유지하도록 실행합니다. Windows PowerShell의 파일 리디렉션으로 로그가 UTF-16으로 변환될 수 있습니다.
+
+~~~powershell
+python -c "import subprocess,sys; f=open('lab/final/hour.log','xb'); subprocess.run([sys.executable,'-u','tools/measure08.py','hour32'],stdout=f,stderr=subprocess.STDOUT,check=True)"
+if ($LASTEXITCODE) { throw '장시간 시험' }
+python tools/hour_report08.py lab/final/hour.log
+if ($LASTEXITCODE) { throw '캡처 및 관측 결과' }
+~~~
+
+- 3회 유휴, 조작 100회, 사진 32,000장 해독 완료, 대량 캡처 성공, 3,600초 이상 관측, 종료 및 원본 대조를 한 회차로 확인합니다. lab/results/08/photos32.png도 직접 확인합니다. 이전 회차의 결과는 덮어쓰지 않습니다.
+- 발행 태그와 같은 도구·빌드 환경에서 재현한 뒤 공개 ZIP과 SHA256SUMS.txt를 별도로 **lab/download**에 내려받습니다. python tools/delivery08.py --download는 실행에 앞서 두 파일과 로컬 배포물의 전체 바이트를 비교합니다. 이어 내부 파일 여섯 개, 실행본 해시, 문서와 창 버전, 두 판의 사본, 다시 연 사본의 연결과 PNG를 확인합니다. 컴파일러나 라이브러리가 다르면 PE의 /Brepro 옵션만으로 동일한 바이트를 보장할 수 없습니다.
 
 ## 08 후속판의 독립 검증 순서
 
