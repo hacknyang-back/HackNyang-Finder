@@ -171,9 +171,18 @@ impl Record {
             return Err("현재 범위와 동일한 모음만 함께 기억할 수 있어요.");
         }
         let mut b = book.clone();
+        // 태그·검토와 무관한 대량 결과는 경로와 식별자를 복제하지 않는다.
+        let wanted = book
+            .tags
+            .keys()
+            .chain(book.reviewed.iter())
+            .chain(book.dismissed.iter().flat_map(|(x, y)| [x, y]))
+            .map(|k| k.path.as_os_str())
+            .collect::<std::collections::HashSet<_>>();
         let live = rows
             .iter()
-            .filter(|r| !r.sensitive())
+            .take(if wanted.is_empty() { 0 } else { rows.len() })
+            .filter(|r| wanted.contains(r.path.as_os_str()) && !r.sensitive())
             .map(|r| Key::from(r.as_ref()))
             .collect::<std::collections::BTreeSet<_>>();
         Arc::make_mut(&mut b.tags).retain(|k, _| live.contains(k));
@@ -431,7 +440,7 @@ fn guard(dir: &Path, create: bool) -> Result<Vec<File>> {
     guards.push(lock);
     Ok(guards)
 }
-fn read(dir: &Path) -> Result<(Record, Meta)> {
+fn ciphertext(dir: &Path) -> Result<(Vec<u8>, Meta)> {
     let mut f = open(&dir.join("memory.dat"), true).map_err(|_| IO)?;
     let m = meta(&f).map_err(|_| BAD)?;
     if m.links != 1 || m.size > (MAX + 4096) as u64 {
@@ -439,6 +448,10 @@ fn read(dir: &Path) -> Result<(Record, Meta)> {
     }
     let mut data = Vec::new();
     f.read_to_end(&mut data).map_err(|_| IO)?;
+    Ok((data, m))
+}
+fn read(dir: &Path) -> Result<(Record, Meta)> {
+    let (data, m) = ciphertext(dir)?;
     Ok((Record::unpack(&crypt(&data, false)?)?, m))
 }
 pub fn load(dir: &Path) -> Result<(Record, Meta)> {
@@ -447,7 +460,12 @@ pub fn load(dir: &Path) -> Result<(Record, Meta)> {
 }
 pub fn save(dir: &Path, record: Option<&Record>, expected: Option<Meta>) -> Result<Option<Meta>> {
     let blob = record
-        .map(|r| r.pack().and_then(|b| crypt(&b, true)))
+        .map(|r| {
+            // 기존 파일을 교체하기 전에 새 기록의 복호화와 읽기까지 확인한다.
+            let data = crypt(&r.pack()?, true)?;
+            Record::unpack(&crypt(&data, false)?)?;
+            Result::Ok(data)
+        })
         .transpose()?;
     let _pins = guard(dir, blob.is_some())?;
     let path = dir.join("memory.dat");
@@ -518,7 +536,11 @@ pub fn save(dir: &Path, record: Option<&Record>, expected: Option<Meta>) -> Resu
         {
             return Err(IO);
         }
-        Ok(Some(read(dir)?.1))
+        let (stored, meta) = ciphertext(dir)?;
+        if stored != data {
+            return Err(IO);
+        }
+        Ok(Some(meta))
     } else {
         use std::os::windows::io::AsRawHandle;
         let f = OpenOptions::new()
@@ -580,6 +602,12 @@ mod tests {
         }
         assert!(!dir.exists());
         let m = save(&dir, Some(&list), None).unwrap();
+        let mut invalid = Record::snapshot(list.scope.clone(), &b, &rows, true).unwrap();
+        invalid.scope.roots[0].0 = PathBuf::from("relative");
+        let previous = fs::read(dir.join("memory.dat")).unwrap();
+        assert!(save(&dir, Some(&invalid), m).is_err());
+        assert_eq!(previous, fs::read(dir.join("memory.dat")).unwrap());
+        assert_eq!(Some(load(&dir).unwrap().1), m);
         let pins = guard(&dir, false).unwrap();
         assert!(guard(&dir, false).is_err());
         drop(pins);

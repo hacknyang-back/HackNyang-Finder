@@ -51,6 +51,46 @@ fn run(p: &mut Plan, scope: &Scope) -> Result<()> {
     p.run(scope, &Default::default(), &Default::default())
 }
 #[test]
+fn protected_restart() {
+    const CHILD: &str = "FINDER08_TEST_RESTART";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let dir = PathBuf::from(path);
+        assert!(
+            dir.starts_with(local(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lab")).unwrap())
+        );
+        let (r, _) = load(&dir).unwrap();
+        assert_eq!(r.book.current().unwrap().name, "수업 모음");
+        let draft = r.desk.work.current().unwrap();
+        assert!(draft.favorite && draft.items.len() == 3);
+        assert_eq!(draft.name, "다음 수업");
+        assert!(r.book.tags[&draft.items[0].key].contains("즐겨찾기"));
+        assert_eq!(r.list.unwrap().files.len(), 3);
+        return;
+    }
+    let (root, mut d, rows, mut v) = suite(3);
+    let dir = root.join("기억");
+    let scope = d.scope.clone().unwrap();
+    d.work.rename("다음 수업".into()).unwrap();
+    d.work.edit().unwrap().favorite = true;
+    v.book.named("수업 모음", None, &scope, 66).unwrap();
+    v.book
+        .tag(vec![Key::from(rows[0].as_ref())], "즐겨찾기", true)
+        .unwrap();
+    let mut r = Record::snapshot(scope, &v.book, &rows, true).unwrap();
+    r.desk = d;
+    let m = save(&dir, Some(&r), None).unwrap();
+    drop(r);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "drawer::tests::protected_restart"])
+        .env(CHILD, &dir)
+        .output()
+        .unwrap();
+    assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+    save(&dir, None, m).unwrap();
+    assert!(load(&dir).is_err());
+}
+
+#[test]
 fn f05_interrupt_and_resume() {
     if let Ok(path) = std::env::var("FINDER08_TEST_CHILD") {
         let dir = PathBuf::from(path);

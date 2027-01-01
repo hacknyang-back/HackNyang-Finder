@@ -510,29 +510,23 @@ impl App {
             vec![]
         };
         if id == 119 {
-            let outside = if self
-                .drawer
-                .data
-                .work
-                .current()
-                .is_ok_and(|d| !d.items.is_empty())
-            {
-                let visible = (0..page.len())
-                    .filter_map(|n| {
-                        page.line(n)
-                            .and_then(|l| page.file(&l))
-                            .map(|r| r.path.as_os_str())
-                    })
+            // 서랍 안의 고유 경로만 보관하고 모두 찾으면 검색 결과 순회를 멈춘다.
+            let outside = self.drawer.data.work.current().map_or(0, |d| {
+                let mut missing = d
+                    .items
+                    .iter()
+                    .map(|p| p.key.path.as_os_str())
                     .collect::<HashSet<_>>();
-                self.drawer.data.work.current().map_or(0, |d| {
-                    d.items
-                        .iter()
-                        .filter(|p| !visible.contains(p.key.path.as_os_str()))
-                        .count()
-                })
-            } else {
-                0
-            };
+                for n in 0..page.len() {
+                    if missing.is_empty() {
+                        break;
+                    }
+                    if let Some(r) = page.line(n).and_then(|l| page.file(&l)) {
+                        missing.remove(r.path.as_os_str());
+                    }
+                }
+                missing.len()
+            });
             let choice = menu(
                 h,
                 selected.len(),
