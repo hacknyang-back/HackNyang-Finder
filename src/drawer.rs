@@ -342,6 +342,7 @@ pub fn prepare(
         d.items.clone()
     };
     let mut names = HashSet::new();
+    let mut prefixes = HashMap::new();
     let mut total_links = 0;
     let mut skipped = HashSet::new();
     let mut paths = HashMap::new();
@@ -419,7 +420,13 @@ pub fn prepare(
                 }
                 line.title = show(&part.rel);
                 line.kind = change(old.get(path).copied(), &part);
-                if !names.insert(line.title.to_uppercase()) {
+                if !names.insert(line.title.to_uppercase())
+                    || part.rel.ancestors().any(|a| {
+                        prefixes
+                            .insert(show(a).to_uppercase(), a.to_owned())
+                            .is_some_and(|prev| prev != a)
+                    })
+                {
                     line.kind = "대소문자 경로 충돌".into();
                     blocked += 1
                 }
@@ -540,6 +547,17 @@ pub fn prepare(
     let location = if plan.parent.as_os_str().is_empty() {
         "폴더 선택 후 준비하세요.".into()
     } else {
+        if let Err(reason) = export::space(&plan.parent, plan.size()) {
+            blocked += 1;
+            page.items.insert(
+                0,
+                Line {
+                    title: reason,
+                    kind: "저장 공간".into(),
+                    ..Default::default()
+                },
+            );
+        }
         show(&plan.output(true))
     };
     page.summary = format!(

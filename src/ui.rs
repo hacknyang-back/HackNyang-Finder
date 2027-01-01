@@ -839,7 +839,9 @@ impl App {
                     .and_then(|&i| p.line(i))
                     .and_then(|l| p.file(&l))
             };
-            if self.drawer.running() && matches!(id, 4 | 15 | 19 | 29 | 30 | 39 | 45 | 111..=116) {
+            if self.drawer.running()
+                && matches!(id, 4 | 15 | 19 | 29 | 30 | 39 | 45 | 111..=116 | 127 | 128)
+            {
                 self.status("서랍 작업을 마치거나 취소한 뒤 범위와 기록을 바꾸세요.");
                 return;
             }

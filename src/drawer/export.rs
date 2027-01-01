@@ -224,7 +224,7 @@ fn pin_below(base: &Path, dir: &Path, create: bool) -> Result<Vec<File>> {
     }
     Ok(pins)
 }
-fn space(p: &Path, n: u64) -> Result<()> {
+pub(super) fn space(p: &Path, n: u64) -> Result<()> {
     let mut avail = 0;
     let ok = unsafe {
         GetDiskFreeSpaceExW(

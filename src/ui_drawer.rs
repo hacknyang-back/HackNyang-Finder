@@ -11,6 +11,8 @@ use std::{
     thread,
 };
 enum Reply {
+    List(u64, Arc<Page>, bool),
+    Add(u64, Result<(Work, usize, usize)>),
     Preview(u64, Result<Box<Review>>),
     Export(Box<Desk>, Option<Meta>, String),
 }
@@ -213,23 +215,60 @@ impl App {
         self.display(p)
     }
     fn list_drawer(&mut self) {
+        self.drawer_page(true)
+    }
+    fn history_page(&mut self) {
+        self.drawer_page(false)
+    }
+    fn drawer_page(&mut self, editing: bool) {
+        let desk = &self.drawer.data;
+        let rows = self.j.rows.clone();
+        let build = move |desk: &Desk| {
+            if editing {
+                Self::list_page(desk, rows)
+            } else {
+                Self::history(desk)
+            }
+        };
+        if self.j.rows.len() <= 4096
+            && desk.editions.iter().map(|e| e.parts.len()).sum::<usize>() <= 4096
+        {
+            self.panel(build(desk), editing);
+            return;
+        }
+        let data = desk.clone();
+        let generation = self.j.view_id;
+        let (tx, c) = self.drawer.job(&self.j.scan);
+        self.drawer.total = 0;
+        self.status("서랍 목록 준비 중 · 검색을 계속할 수 있어요.");
+        thread::spawn(move || {
+            background();
+            let p = if c.stop.load(Ordering::Relaxed) {
+                Arc::default()
+            } else {
+                build(&data)
+            };
+            let _ = tx.send(Reply::List(generation, p, editing));
+        });
+    }
+    fn list_page(desk: &Desk, rows: Arc<Rows>) -> Arc<Page> {
         let mut page = Page {
-            rows: self.j.rows.clone(),
+            rows,
             ..Default::default()
         };
-        let pending = self.drawer.data.pending.as_ref();
+        let pending = desk.pending.as_ref();
         page.note="Ctrl+D로 검색 결과를 담으세요. 이름 칸은 서랍 이름·날짜·행사 입력에 써요.\r\n폴더 선택 → 학생용 또는 일반 준비 → 목록 확인 → 내보내기\r\n기본은 이 창에서만 기억해요.".into();
-        if let Ok(d) = self.drawer.data.work.current() {
+        if let Ok(d) = desk.work.current() {
             let rows = page
                 .rows
                 .iter()
                 .enumerate()
-                .map(|(n, r)| (&r.path, n))
+                .map(|(n, r)| (r.path.as_os_str(), n))
                 .collect::<HashMap<_, _>>();
             let mut missing = 0;
             let mut skip = 0;
             for (i, p) in d.items.iter().enumerate() {
-                let index = rows.get(&p.key.path).copied();
+                let index = rows.get(p.key.path.as_os_str()).copied();
                 let mut kind = if p.omit {
                     skip += 1;
                     "이번 판 제외"
@@ -282,10 +321,9 @@ impl App {
                 page.note
             )
         }
-        self.panel(Arc::new(page), true)
+        Arc::new(page)
     }
-    fn history_page(&mut self) {
-        let desk = &self.drawer.data;
+    fn history(desk: &Desk) -> Arc<Page> {
         let mut page = Page {
             summary: format!(
                 "확정 {}판 · 마지막 확인 기록 · 현재 존재와 열람은 미확인",
@@ -337,14 +375,35 @@ impl App {
                 .flat_map(|a| &a.parts)
                 .map(|q| (&q.pick.key.path, q))
                 .collect::<HashMap<_, _>>();
+            let current = p
+                .parts
+                .iter()
+                .map(|q| (&q.pick.key.path, q))
+                .collect::<HashMap<_, _>>();
             for part in &p.parts {
                 let before = previous.get(&part.pick.key.path).copied();
+                let mut links = String::new();
+                let old = before.map_or(&[][..], |b| b.links.as_slice());
+                if let Some(base) = part.pick.key.path.parent() {
+                    for rel in old.iter().filter(|r| !part.links.contains(r)) {
+                        links += &format!("\r\n{} · 참조 제거", show(rel))
+                    }
+                    for rel in &part.links {
+                        let path = base.join(rel);
+                        let state = match current.get(&path) {
+                            None => "미확인".into(),
+                            Some(_) if !old.contains(rel) => "새 참조".into(),
+                            Some(now) => crate::drawer::change(previous.get(&path).copied(), now),
+                        };
+                        links += &format!("\r\n{} · {state}", show(rel))
+                    }
+                }
                 page.items.push(Line {
                     title: show(&part.rel),
                     size: part.pick.key.size,
                     kind: crate::drawer::change(before, part),
                     detail: format!(
-                        "{}\r\n{} · 직접 참조 {}개 · 미확인 {}개\r\n{}",
+                        "{}\r\n{} · 직접 참조 {}개 · 미확인 {}개{links}\r\n{}",
                         part.pick.origin,
                         show(&part.pick.key.path),
                         part.links.len(),
@@ -353,6 +412,21 @@ impl App {
                     ),
                     ..Default::default()
                 });
+            }
+            let omitted = p
+                .excluded
+                .iter()
+                .map(|x| &x.key.path)
+                .collect::<HashSet<_>>();
+            for (path, old) in previous {
+                if !current.contains_key(path) && !omitted.contains(path) {
+                    page.items.push(Line {
+                        title: show(&old.rel),
+                        kind: "지난 판에만 포함".into(),
+                        detail: info.clone(),
+                        ..Default::default()
+                    })
+                }
             }
             for x in &p.excluded {
                 page.items.push(Line {
@@ -363,20 +437,24 @@ impl App {
                 })
             }
         }
-        self.panel(Arc::new(page), false)
+        Arc::new(page)
     }
     pub(super) fn drawer_action(&mut self, id: u16, page: &Arc<Page>) -> Result<()> {
         let h = self.h;
         let input = get(h, 168).to_string_lossy().trim().to_owned();
-        let selected = selected(h);
+        let selected = if id == 133 { vec![] } else { selected(h) };
         if id == 119 {
             let visible = (0..page.len())
-                .filter_map(|n| page.line(n).and_then(|l| page.file(&l)).map(|r| &r.path))
+                .filter_map(|n| {
+                    page.line(n)
+                        .and_then(|l| page.file(&l))
+                        .map(|r| r.path.as_os_str())
+                })
                 .collect::<HashSet<_>>();
             let outside = self.drawer.data.work.current().map_or(0, |d| {
                 d.items
                     .iter()
-                    .filter(|p| !visible.contains(&p.key.path))
+                    .filter(|p| !visible.contains(p.key.path.as_os_str()))
                     .count()
             });
             let choice = menu(h, selected.len(), page.len(), outside);
@@ -400,19 +478,71 @@ impl App {
         }
         let desk = &self.drawer.data;
         let w = &desk.work;
+        let from = if self.v.mode == 68 {
+            format!(
+                "모음 · {}",
+                self.v
+                    .book
+                    .current()
+                    .map(|a| a.name.as_str())
+                    .unwrap_or("선택 자료")
+            )
+        } else if self.v.mode == 78 {
+            "검토함".into()
+        } else if grid::active() {
+            "사진 격자".into()
+        } else {
+            "직접 선택".into()
+        };
+        if matches!(id, 132 | 133)
+            && (if id == 133 {
+                page.len()
+            } else {
+                selected.len()
+            }) > 4096
+        {
+            if !Arc::ptr_eq(&page.rows, &self.j.rows) {
+                return Err(AGAIN.into());
+            }
+            let mut work = w.clone();
+            let p = page.clone();
+            let book = self.v.book.clone();
+            let generation = self.j.id;
+            let (tx, c) = self.drawer.job(&self.j.scan);
+            self.drawer.total = 0;
+            self.status("현재 목록을 서랍에 담는 중 · 검색을 계속할 수 있어요.");
+            thread::spawn(move || {
+                background();
+                let result = (|| {
+                    let mut picks = vec![];
+                    let indices = if id == 133 {
+                        (0..p.len()).collect()
+                    } else {
+                        selected
+                    };
+                    for (j, i) in indices.into_iter().enumerate() {
+                        if j % 256 == 0 && !c.tick(0) {
+                            return Err("담기 취소".into());
+                        }
+                        if let Some(r) = p.line(i).and_then(|l| p.file(&l)) {
+                            picks.push(pick(r, &from, &book)?)
+                        }
+                    }
+                    let n = picks.len();
+                    if n == 0 {
+                        return Err("담을 파일이 없어요.".into());
+                    }
+                    let added = work.add(picks)?;
+                    Ok((work, n, added))
+                })();
+                let _ = tx.send(Reply::Add(generation, result));
+            });
+            return Ok(());
+        }
         let keys = || -> Result<Vec<Arc<Pick>>> {
             if !Arc::ptr_eq(&page.rows, &self.j.rows) {
                 return Err(AGAIN.into());
             }
-            let from = if self.v.mode == 68 {
-                format!("모음 · {}", self.v.book.current()?.name)
-            } else if self.v.mode == 78 {
-                "검토함".into()
-            } else if grid::active() {
-                "사진 격자".into()
-            } else {
-                "직접 선택".into()
-            };
             let indices = if id == 133 {
                 (0..page.len()).collect()
             } else {
@@ -989,7 +1119,7 @@ impl App {
                     let n = self.drawer.progress.load(Ordering::Relaxed);
                     let total = self.drawer.total;
                     let phase = if total == 0 {
-                        "판본 준비"
+                        "목록·판본 준비"
                     } else if n < total {
                         "복사·내용 대조"
                     } else {
@@ -1016,6 +1146,41 @@ impl App {
         };
         self.drawer.task = None;
         match reply {
+            Reply::Add(id, result) => {
+                if id != self.j.id || self.drawer.ctrl.stop.load(Ordering::Relaxed) {
+                    self.status("담기 취소");
+                    return;
+                }
+                let scope = Scope::new(&self.v.roots, &self.j.report);
+                match result.and_then(|(work, n, added)| {
+                    self.drawer.edit(&scope, |w| {
+                        *w = work;
+                        Ok(())
+                    })?;
+                    Ok((n, added))
+                }) {
+                    Ok((n, added)) => {
+                        self.drawer_label();
+                        self.drawer.feedback = Some(Instant::now());
+                        if let Ok(d) = self.drawer.data.work.current() {
+                            self.status(&format!(
+                                "{added}개 담음 · 기존·중복 {}개 · 총 {}개 · {}",
+                                n - added,
+                                d.items.len(),
+                                d.name
+                            ))
+                        }
+                    }
+                    Err(e) => self.status(&e),
+                }
+            }
+            Reply::List(id, p, editing) => {
+                if id == self.j.view_id && !self.drawer.ctrl.stop.load(Ordering::Relaxed) {
+                    self.panel(p, editing)
+                } else if !self.busy {
+                    self.status("서랍 표시 취소 · 검색 결과를 유지합니다.")
+                }
+            }
             Reply::Preview(generation, Ok(review))
                 if !self.drawer.ctrl.stop.load(Ordering::Relaxed)
                     && Arc::ptr_eq(&review.page.rows, &self.j.rows) =>
