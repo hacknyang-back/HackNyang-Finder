@@ -1,5 +1,26 @@
 # 검색냥 빌드와 시험
 
+## 08 시험판 후보의 재검증
+
+시험한 제품과 패키지 입력은 `2589ada2ba6d838623ea268507f2e399f6818778`입니다. 공개 소스는 `feature/finder-08-virtual-collections`에 있습니다. 기존 main 전환 안내는 07용입니다. 기존 작업 폴더나 설치본에 덮어쓰지 마세요.
+
+~~~powershell
+git clone --single-branch --branch feature/finder-08-virtual-collections https://github.com/hacknyang-back/HackNyang-Finder.git Finder08-check
+Set-Location Finder08-check
+git status --short --branch
+git diff --exit-code 2589ada2ba6d838623ea268507f2e399f6818778 HEAD -- src Cargo.toml Cargo.lock app.manifest build.rs START.md tools/build.py tools/codec.cmd tools/package.py
+New-Item -ItemType Directory lab/tmp, lab/results/E, lab/results/08, lab/final
+$env:TEMP = $env:TMP = "$pwd\lab\tmp"
+$env:PYTHONUTF8 = "1"
+~~~
+
+- C 로컬 NTFS의 새 폴더에서 진행합니다. 아래 빌드 요건과 잠금 파일을 확인하고 각 명령 직후 종료 코드를 확인합니다. 한 번에 빌드나 부하 시험 하나만 실행합니다. DPAPI 저장 시험은 정상 Windows 사용자 세션의 전용 합성 자료로 실행합니다.
+- 아래 일반 절차의 서식·검사·두 구성 Clippy를 실행하고 고지 재생성 뒤 Git 내용 차이가 없는지 확인합니다. 영상 제외, 기본 빌드 순으로 실행한 뒤 일반 Rust 시험과 독립 복원 시험을 합니다. 기존 ZIP을 보존하려면 별도 작업본을 사용하세요.
+- **사진 자료를 먼저 생성합니다.** 아래 scenes.ps1 -Final 실행 후 lab/corpus 기록, independent08.py before, accuracy08, score08.py, independent08.py after 순입니다. 이어서 pipes08과 f21_f26, 모음·관련본·분석·격리·수업·가족·격자 시험을 진행합니다. lab/corpus를 만들기 전에 family08.py를 실행하면 시험 자료를 찾지 못합니다.
+- 추가로 `python tools/product08.py`는 긴 한글 경로·즐겨찾기·재연결·판별 비교를, `python tools/identity08.py`는 준비와 확인 사이의 실제 NTFS 디렉터리 교체를 검증합니다. `python tools/delivery08.py`는 이 작업본에서 직접 만든 ZIP을 새 폴더에 풀고 해시와 버전을 확인한 뒤 새 프로세스에서 두 번째 판만 검사합니다. 이 세 도구는 기존 사용자 파일을 인자로 요구하지 않습니다.
+- 아래 final_check.py와 --performance를 순서대로 실행합니다. measure08.py compare의 인자는 감사 기준, 08 1차, 08 서랍판의 기본 EXE 세 개입니다. 현재 빌드는 자동으로 마지막에 추가됩니다. compare08.py index에는 같은 순서에 현재판까지 더해 네 개의 최적화된 시험 EXE를 넘깁니다. 사진 32,000장 생성과 hour32는 다른 부하 시험 종료 후에만 실행합니다.
+- 이전 결과와 이번 결과를 구별합니다. [시험표](CHECK08.md)에 실물 장치·입력기·다른 Windows 환경의 남은 검증과 패키지별 해시를 기록했습니다. 아래의 기존 단계별 기록은 당시 버전에 대한 설명입니다.
+
 ## 08 후속판의 독립 검증 순서
 
 제품·시작 안내 기준은 196b0e575a78786298738e22b8a401f9ffadab29다. 07 감사, 08 1차와 후속판의 실행 파일과 최적화된 시험 바이너리를 별도 작업본에 둔다. 원래 작업 폴더에 있는 기존 검증 파일은 교체하지 않는다. 아래 시험 전에는 먼저 기존 08 절차의 일반 검사와 두 빌드, 패키지 내부 검증, 배포형 GUI·성능, 정답 자료 생성과 채점을 마친다. 새 로컬 시험용 ZIP은 패키지 회귀에만 쓴다. 원격 동작은 없다.

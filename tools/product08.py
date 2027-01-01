@@ -1,6 +1,6 @@
 """서랍을 재사용한 두 번째 수업과 실제 한글 경로, 사본 검수. 시험용 창에서만 동작한다."""
 from pathlib import Path
-import ctypes as C, os, tempfile, sys
+import os, tempfile, sys
 from html.parser import HTMLParser
 from drawer_more08 import blur
 from drawer08 import g, command, start, close, confirm, status, select, search, snapshot, row
@@ -125,6 +125,7 @@ def run(exe):
         print('즐겨찾기·재연결·두 판 대조·변조 검출 통과, 원본 변화 0')
         print('실제 DPI',g.u.GetDpiForWindow(g.h))
         g.snap('product-history',False)
+        return second
     finally:
         close()
         assert snapshot(src)==before
