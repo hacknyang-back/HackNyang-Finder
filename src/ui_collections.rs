@@ -108,6 +108,9 @@ impl App {
                             .any(|r| extensions.contains(&r.ext.as_str()))
                 };
                 for (cmd, label) in [
+                    (132, "작업 서랍에 담기  Ctrl+D"),
+                    (131, "작업 서랍 열기  Ctrl+Shift+D"),
+                    (119, "서랍 도구와 달력"),
                     (96, "현재 목록의 교재 본문으로 관련본 찾기"),
                     (97, "선택한 교재 연결 점검"),
                     (122, "교재와 확인한 파일을 현재 모음에 넣기"),
@@ -431,6 +434,8 @@ impl App {
             self.restore = None;
             self.previous = None;
             self.record = None;
+            self.drawer = Default::default();
+            set(h, 119, "작업 서랍 ▾");
             self.pinned = Report::default();
             self.v.book = Default::default();
             self.history = Default::default();
@@ -472,13 +477,16 @@ impl App {
             }
             let (r, m) = load(&dir)?;
             if !ask(
-                "저장했던 모음과 위치를 불러올까요? 이전 목록은 읽기 전용입니다. 다시 검사를 눌러 현재 연결을 확인하세요.",
+                "저장했던 서랍·판본·작업 이력·모음과 위치를 불러올까요? 이전 목록은 읽기 전용입니다. 다시 검사를 눌러 현재 연결을 확인하세요.",
             ) {
                 return Ok(());
             }
             self.pinned.ids = r.scope.ids;
             self.v.roots = r.scope.roots;
             self.v.book = r.book;
+            self.drawer.data = r.desk;
+            self.drawer.compare_loaded = self.drawer.data.last().is_some();
+            self.drawer_label();
             self.previous = r.list;
             self.record = Some(m);
             self.refill();
@@ -502,7 +510,7 @@ impl App {
                 return Err("이 창에서 저장하거나 불러온 기록만 지울 수 있어요.".into());
             }
             if ask(
-                "저장한 모음과 이전 이름 목록을 지울까요? 이번 창의 분류는 남습니다. 디스크 완전 소거는 보장하지 않아요.",
+                "저장한 서랍·이력·모음과 이전 이름 목록을 지울까요? 원본과 사본은 유지해요. 이번 창의 분류는 남습니다. 디스크 완전 소거는 보장하지 않아요.",
             ) {
                 self.record = save(&dir, None, self.record)?;
                 self.previous = None;
@@ -518,17 +526,18 @@ impl App {
                 "모음과 직접 선택만 · 기존 이름 목록은 잊어요"
             };
             if !ask(&format!(
-                "{what}\r\n저장 위치 {}\r\n경로와 검색 조건도 민감할 수 있어요. 현재 Windows 사용자로 보호합니다. 자동 저장은 없어요. 도구 더보기에서 기억 해제 또는 저장 기록 지우기를 선택하세요.",
+                "{what}\r\n서랍·달력·판본과 대상 경로·중단 기록도 삭제 전까지 보관해요.\r\n저장 위치 {}\r\n경로와 검색 조건도 민감할 수 있어요. 현재 Windows 사용자로 보호합니다. 자동 저장은 없어요. 도구 더보기에서 기억 해제 또는 저장 기록 지우기를 선택하세요.",
                 show(&dir)
             )) {
                 return Ok(());
             }
-            let r = Record::snapshot(
+            let mut r = Record::snapshot(
                 Scope::new(&self.v.roots, &self.j.report),
                 &self.v.book,
                 &self.j.rows,
                 id == 112,
             )?;
+            r.desk = self.drawer.data.clone();
             self.record = save(&dir, Some(&r), self.record)?;
             self.previous = r.list;
             self.status("이 시점의 선택을 기억했어요. 다음 변경도 직접 저장하세요.")

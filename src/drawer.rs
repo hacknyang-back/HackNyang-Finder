@@ -274,7 +274,7 @@ pub struct Review {
 fn evidence(d: &Digest) -> String {
     d.iter().take(8).map(|x| format!("{x:02x}")).collect()
 }
-fn change(old: Option<&Part>, part: &Part) -> String {
+pub fn change(old: Option<&Part>, part: &Part) -> String {
     match old {
         Some(a) if a.sha == part.sha => "동일함".into(),
         Some(a) => format!(
@@ -367,7 +367,14 @@ pub fn prepare(
         let mut line = Line {
             group: n + 1,
             index,
-            title: show(path),
+            title: relative(path, &roots)
+                .map(|p| show(&p))
+                .unwrap_or_else(|_| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                }),
             size: i.key.size,
             detail: i.origin.clone(),
             ..Default::default()
@@ -451,6 +458,7 @@ pub fn prepare(
         }
         for link in &part.links {
             let dest = path.parent().ok_or(AGAIN)?.join(link);
+            let prior = blocked;
             let reason = if let Some(&j) = paths.get(&dest) {
                 let to = &plan.parts[j];
                 if part.rel.parent().ok_or(AGAIN)?.join(link) != to.rel {
@@ -463,7 +471,10 @@ pub fn prepare(
                 }
             } else {
                 blocked += 1;
-                if skipped.contains(&dest) {
+                if skipped.contains(&dest)
+                    || positions.contains_key(&dest)
+                    || student && teachers.contains(&dest)
+                {
                     "제외와 충돌 · 교재 또는 제외를 조정하세요".into()
                 } else if let Some(&j) = map.get(&dest)
                     && let Ok(p) = pick(&rows[j], "참조 제안", &view.book)
@@ -477,6 +488,9 @@ pub fn prepare(
                     "원본 미확인 또는 강사용·보호 · 교재 확인 필요".into()
                 }
             };
+            if blocked > prior && !line.kind.starts_with("연결 확인") {
+                line.kind = format!("연결 확인 · {}", line.kind)
+            }
             line.detail += &format!("\r\n{} · {reason}", show(link))
         }
     }
@@ -506,13 +520,20 @@ pub fn prepare(
     }
     for p in &suggestions {
         page.items.push(Line {
-            title: show(&p.key.path),
+            title: show(&relative(&p.key.path, &roots)?),
+            size: p.key.size,
+            index: map.get(&p.key.path).copied(),
             kind: "참조 제안".into(),
             detail: "직접 승인해야 서랍에 담겨요.".into(),
             ..Default::default()
         })
     }
-    page.items.sort_by_key(|l| l.kind == "동일함");
+    page.items.sort_by_key(|l| match l.kind.as_str() {
+        "동일함" => 3,
+        "이번 판 제외" | "새로 들어옴" => 2,
+        "참조 제안" => 1,
+        _ => 0,
+    });
     if plan.parts.is_empty() {
         blocked += 1
     }

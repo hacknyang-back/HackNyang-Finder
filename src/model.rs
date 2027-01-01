@@ -321,7 +321,7 @@ pub struct Jobs {
     pub rows: Arc<Rows>,
     pub report: Report,
     pub done: bool,
-    gate: Arc<Mutex<()>>,
+    pub gate: Arc<Mutex<()>>,
     workers: Vec<thread::JoinHandle<()>>,
 }
 

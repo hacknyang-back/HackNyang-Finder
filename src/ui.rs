@@ -2,6 +2,8 @@
 
 #[path = "ui_collections.rs"]
 mod albums;
+#[path = "ui_drawer.rs"]
+mod drawer_ui;
 #[path = "ui_grid.rs"]
 mod grid;
 #[path = "ui_viewer.rs"]
@@ -60,7 +62,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             WM_COMMAND => {
                 let id = w as u16;
-                if id == 65 && w >> 16 == CBN_SELCHANGE as usize {
+                if id == 164 && w >> 16 == CBN_SELCHANGE as usize {
+                    post(h, 164, 0);
+                } else if id == 65 && w >> 16 == CBN_SELCHANGE as usize {
                     post(h, 68, 0);
                 } else if w >> 16 == 0 || matches!(id, 1 | 36) && (w >> 16) == EN_CHANGE as usize {
                     post(h, id, 0);
@@ -313,15 +317,26 @@ fn controls(h: HWND) {
             (89, "뒤로"),
             (117, "파일 도구"),
             (118, "선택 작업"),
-            (119, "같은 파일을 여러 모음에 넣어도 복사되지 않아요."),
+            (119, "작업 서랍 ▾"),
+            (134, "새 서랍"),
+            (135, "이름 변경"),
+            (139, "빼기"),
+            (140, "제외 전환"),
+            (146, "학생용 준비"),
+            (147, "일반 준비"),
+            (149, "내보내기"),
+            (151, "작업 이력"),
+            (162, "접기"),
+            (164, ""),
+            (168, ""),
         ] {
             let (class, style, ex) = match id {
-                65 => (
+                65 | 164 => (
                     w!("COMBOBOX"),
                     (CBS_DROPDOWNLIST | CBS_HASSTRINGS) as u32 | WS_VSCROLL,
                     0,
                 ),
-                1 | 2 | 36 | 64 => (w!("EDIT"), ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE),
+                1 | 2 | 36 | 64 | 168 => (w!("EDIT"), ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE),
                 8 | 9 => (
                     w!("EDIT"),
                     (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32 | WS_VSCROLL,
@@ -332,7 +347,7 @@ fn controls(h: HWND) {
                     LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
                     WS_EX_CLIENTEDGE,
                 ),
-                6 | 7 | 25..=28 | 43 | 119 => (w!("STATIC"), 0, 0),
+                6 | 7 | 25..=28 | 43 => (w!("STATIC"), 0, 0),
                 _ => (w!("BUTTON"), 0, 0),
             };
             CreateWindowExW(
@@ -383,6 +398,12 @@ fn controls(h: HWND) {
             w!("폴더를 고른 뒤 범위에 추가하세요") as _,
         );
         SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
+        SendMessageW(
+            ctl(h, 168),
+            EM_SETCUEBANNER,
+            1,
+            w!("서랍 이름 · 날짜 · 행사") as _,
+        );
         SendMessageW(ctl(h, 64), EM_SETCUEBANNER, 1, w!("모음 이름 입력") as _);
         SetWindowSubclass(ctl(h, 1), Some(on_edit), 1, 0);
         DragAcceptFiles(h, 1);
@@ -429,7 +450,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                     w!("맑은 고딕"),
                 );
             }
-            for id in (1..=89).chain(117..=119) {
+            for id in (1..=89).chain(117..=119).chain(131..=168) {
                 let a = ctl(h, id);
                 if !a.is_null() {
                     SendMessageW(a, WM_SETFONT, fonts[usize::from(id == 6)] as _, 1);
@@ -484,7 +505,13 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         pos(26, w - right, 145, right - 12, 28);
 
         let albums = get(h, 63) == "찾기로";
-        let simple = !albums && get(h, 117) == "파일 도구";
+        let drawer = get(h, 119).to_string_lossy().starts_with("서랍 도구");
+        let simple = drawer || !albums && get(h, 117) == "파일 도구";
+        for id in [134, 135, 139, 140, 146, 147, 149, 151, 162, 164, 168] {
+            if !ctl(h, id).is_null() {
+                ShowWindow(ctl(h, id), SW_HIDE);
+            }
+        }
         for id in 117..=119 {
             ShowWindow(ctl(h, id), SW_HIDE);
         }
@@ -611,9 +638,48 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
             }
         }
         pos(63, 14, 140, left - 8, 34);
+        if !simple {
+            pos(119, 14, 247, left - 8, 32);
+            pos(8, 14, 283, left - 8, b - 590);
+        }
+        if drawer {
+            for id in [
+                10, 48, 118, 117, 44, 45, 60, 61, 62, 63, 29, 30, 8, 4, 26, 23, 24, 22, 27, 28,
+            ] {
+                ShowWindow(ctl(h, id), SW_HIDE);
+            }
+            place(6, 16, 7, w - 300, 38);
+            place(14, w - 260, 8, 116, 34);
+            place(162, w - 140, 8, 124, 34);
+            place(1, 16, 54, w / 2 - 23, 34);
+            place(2, w / 2, 54, w / 2 - 153, 34);
+            place(3, w - 147, 54, 131, 34);
+            let a = (w - 32) / 6;
+            place(164, 16, 96, 2 * a - 6, 300);
+            place(168, 16 + 2 * a, 96, 2 * a - 6, 34);
+            place(134, 16 + 4 * a, 96, a - 5, 34);
+            place(135, 16 + 5 * a, 96, a, 34);
+            for (i, id) in [119, 139, 140, 146, 147, 149, 151].iter().enumerate() {
+                let bw = (w - 28) / 7;
+                place(*id, 16 + i as i32 * bw, 138, bw - 4, 36)
+            }
+            let side = (w / 4).max(240);
+            place(5, 16, 182, w - side - 39, b + header - 283);
+            place(9, w - side - 16, 182, side, b + header - 283);
+            for (i, id) in [15, 16, 17, 18, 52].iter().enumerate() {
+                let bw = (w - 28) / 5;
+                pos(*id, 16 + i as i32 * bw, b - 91, bw - 4, 35)
+            }
+            ShowWindow(ctl(h, 19), SW_HIDE);
+        }
         pos(25, 16, 0, 0, 0);
         pos(7, 16, b - 48, w - 30, 46);
-        for (i, x) in [190, 100, 120, 150, 450].into_iter().enumerate() {
+        let widths = if drawer {
+            [258, 85, 180, 135, 450]
+        } else {
+            [190, 100, 120, 150, 450]
+        };
+        for (i, x) in widths.into_iter().enumerate() {
             SendMessageW(
                 ctl(h, 5),
                 LVM_SETCOLUMNWIDTH,
@@ -625,6 +691,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
 }
 
 struct App {
+    drawer: drawer_ui::Panel,
     pinned: Report,
     record: Option<Meta>,
     previous: Option<crate::collections::Baseline>,
@@ -676,6 +743,9 @@ impl App {
         }
     }
     fn start(&mut self) {
+        self.drawer.cancel();
+        self.drawer.review = None;
+        self.fold_drawer();
         self.v.photos = Default::default();
         self.v.texts = Default::default();
         self.back = None;
@@ -740,7 +810,17 @@ impl App {
                     .and_then(|&i| p.line(i))
                     .and_then(|l| p.file(&l))
             };
+            if self.drawer.running() && matches!(id, 4 | 15 | 19 | 29 | 30 | 39 | 45 | 111..=116) {
+                self.status("서랍 작업을 마치거나 취소한 뒤 범위와 기록을 바꾸세요.");
+                return;
+            }
+            if matches!(id,1|10..=13|31|48..=50|53|60|61|89|99|115|117) {
+                self.fold_drawer();
+            }
             match id {
+                119|131..=168=>{
+                    if let Err(e)=self.drawer_action(id,&p){self.status(&e)}
+                }
                 1 => {
                     if matches!(self.v.mode, 49 | 53 | 60 | 61 | 48 | 50 | 95..=110) {
                         self.v.mode = 10;
@@ -831,6 +911,7 @@ impl App {
                         "일시 정지"
                     })
                 }
+                17 if self.drawer.running()=>{self.drawer.cancel();self.status("서랍 작업 취소 요청 · 이미 확인된 사본은 유지해요.")},
                 17 if self.j.analysing => {
                     self.j.cancel_analysis();
                     self.j.scan.pause.store(false, Ordering::Relaxed);
@@ -1248,6 +1329,7 @@ impl App {
                 }
                 90 | 91 => layout(h, self.big, &mut self.fonts, id == 91),
                 92 => self.status("끌어온 폴더를 확인하고 범위 추가를 누르세요."),
+                93 if self.drawer.open=>self.status("서랍 도구의 위·아래로 순서를 바꿀 수 있어요."),
                 93 if self.j.recent.as_ref().is_some_and(|a| Arc::ptr_eq(&p, a)) => {
                     self.status("비교한 두 행을 함께 보기 위해 분석 결과는 쌍 순서로 표시해요.")
                 }
@@ -1297,6 +1379,7 @@ impl App {
                 PAGE.with_borrow(|p| p.len())
             ));
         }
+        self.drawer_pump(progress);
         while let Ok((id, event)) = self.j.rx.try_recv() {
             match event {
                 Event::Analysis(view, mode, result) if id == self.j.analysis_id => {
@@ -1343,6 +1426,12 @@ impl App {
                     self.j.rows = rows;
                     self.j.report = rep;
                     self.j.done = done;
+                    if done && self.drawer.compare_loaded {
+                        self.drawer.compare_loaded = false;
+                        self.busy = false;
+                        self.command(155, 0);
+                        continue;
+                    }
                     if done || self.v.mode == 10 && self.v.content.is_empty() {
                         self.refresh()
                     }
@@ -1420,6 +1509,7 @@ pub fn run() {
         }
         controls(h);
         let mut app = App {
+            drawer: Default::default(),
             record: None,
             pinned: Report::default(),
             previous: None,
@@ -1452,6 +1542,7 @@ pub fn run() {
                 app.pump();
                 // 입력 대기와 진행량 표시 외에는 작업 스레드가 결과 도착을 알린다.
                 let needed = app.j.waiting()
+                    || app.drawer.running()
                     || app.due.is_some()
                     || ((app.busy || app.j.analysing)
                         && app.j.done
@@ -1480,6 +1571,17 @@ pub fn run() {
             } else if msg.message == WM_KEYDOWN && !composing(msg.hwnd) {
                 let ctrl = GetKeyState(VK_CONTROL as _) < 0;
                 match msg.wParam {
+                    68 if ctrl => {
+                        app.command(
+                            if GetKeyState(VK_SHIFT as _) < 0 {
+                                if app.drawer.open { 162 } else { 131 }
+                            } else {
+                                132
+                            },
+                            0,
+                        );
+                        continue;
+                    }
                     70 if ctrl => {
                         SetFocus(ctl(h, 1));
                         continue;
@@ -1493,7 +1595,9 @@ pub fn run() {
                         continue;
                     }
                     13 => {
-                        if GetFocus() == ctl(h, 64) {
+                        if GetFocus() == ctl(h, 168) {
+                            app.command(134, 0)
+                        } else if GetFocus() == ctl(h, 64) {
                             app.command(66, 0)
                         } else if GetFocus() == ctl(h, 1) {
                             app.command(if app.v.mode == 48 { 48 } else { 10 }, 0)
@@ -1510,6 +1614,7 @@ pub fn run() {
             DispatchMessageW(&msg);
         }
         crate::music::stop();
+        app.drawer.cancel();
         app.j.close();
         for f in app.fonts {
             DeleteObject(f);
@@ -1579,7 +1684,7 @@ fn p03_dpi_layout() {
                     SelectObject(dc, old);
                     ReleaseDC(title, dc);
                     let mut rects = vec![];
-                    for id in (1..=89).chain(117..=119) {
+                    for id in (1..=89).chain(117..=119).chain(131..=168) {
                         let a = ctl(h, id);
                         if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
                             continue;
@@ -1643,12 +1748,18 @@ fn f32_home_and_albums() {
                 );
                 assert!(!h.is_null());
                 controls(h);
-                for title in ["모아 보기", "찾기로"] {
-                    set(h, 63, title);
+                for title in ["모아 보기", "찾기로", "서랍 도구 ▾"] {
+                    if title.starts_with("서랍") {
+                        set(h, 119, title);
+                        set(h, 63, "모아 보기");
+                    } else {
+                        set(h, 119, "작업 서랍 ▾");
+                        set(h, 63, title);
+                    }
                     for big in [false, true] {
                         layout_at(h, big, &mut fonts, true, dpi);
                         let mut all = vec![];
-                        for id in (1..=89).chain(117..=119) {
+                        for id in (1..=89).chain(117..=119).chain(131..=168) {
                             let a = ctl(h, id);
                             if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0
                             {
@@ -1670,7 +1781,11 @@ fn f32_home_and_albums() {
                             all.push((id, r))
                         }
                         assert!(all.iter().any(|(id, _)| *id == 5));
-                        assert!(all.iter().any(|(id, _)| *id == 63));
+                        assert!(
+                            all.iter()
+                                .any(|(id, _)| *id
+                                    == if title.starts_with("서랍") { 149 } else { 63 })
+                        );
                     }
                 }
                 DestroyWindow(h);
