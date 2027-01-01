@@ -278,3 +278,56 @@ fn s03_delete_resync() {
     }
     assert_eq!(collect(&roots).0.len(), 30);
 }
+
+thread_local! {pub static EVALUATING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[test]
+#[ignore = "tools/scenes.ps1 생성 후 영상 포함 실행 파일로 독립 실행"]
+fn accuracy08() {
+    use std::sync::Arc;
+    let lab = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lab");
+    let root = PathBuf::from(fs::read_to_string(lab.join("corpus")).unwrap().trim());
+    assert_eq!(root.parent(), Some(lab.as_path()));
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("scenes-")
+    );
+    check_dirs(&root).unwrap();
+    let (rows, rep) = collect(&vec![(local(&root).unwrap(), Role::Target)]);
+    assert_eq!(rows.len(), 1123);
+    assert!(rep.issues.is_empty());
+    let rows = Arc::new(rows);
+    let mut pairs = String::new();
+    EVALUATING.set(true);
+    for mode in [95, 96] {
+        let v = crate::model::View {
+            mode,
+            col: -1,
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        let p = crate::model::render(rows.clone(), &rep, &v, &Control::default()).unwrap();
+        println!("{} · {:?}", p.summary, start.elapsed());
+        for pair in p
+            .items
+            .chunks_exact(2)
+            .take_while(|p| p[0].kind.starts_with("후보 ") || p[0].kind.starts_with("교재 후보 "))
+        {
+            assert_eq!(pair[0].kind, pair[1].kind);
+            pairs.push_str(&format!(
+                "{}\t{}\n",
+                p.file(&pair[0]).unwrap().name,
+                p.file(&pair[1]).unwrap().name
+            ))
+        }
+        for line in p.items.iter().filter(|l| {
+            p.file(l).unwrap().name.starts_with("large-") && !l.kind.starts_with("후보 ")
+        }) {
+            println!("{}", line.detail.lines().next().unwrap())
+        }
+    }
+    EVALUATING.set(false);
+    fs::write(lab.join("pairs.tsv"), pairs).unwrap();
+}

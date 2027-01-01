@@ -646,7 +646,7 @@ impl App {
             self.status("범위 검사가 끝나면 계산합니다.");
             return;
         }
-        if self.v.mode != 10 && self.v.mode != 11 && self.v.mode != 12 {
+        if !matches!(self.v.mode,10..=12 | 68 | 78 | 79 | 83..=85) {
             self.display(Arc::default())
         }
         let label = match self.v.mode {
@@ -679,10 +679,10 @@ impl App {
                     self.v.content.clear();
                     self.j.filter.cancel();
                     self.j.view_id += 1;
-                    if self.v.mode >= 13 {
+                    if matches!(self.v.mode, 13 | 31 | 42) {
                         self.display(Arc::default())
                     }
-                    self.due = Some(if self.v.mode == 10 {
+                    self.due = Some(if matches!(self.v.mode, 10 | 68 | 78 | 79 | 83..=85) {
                         Instant::now()
                     } else {
                         Instant::now() + std::time::Duration::from_millis(65)
@@ -984,7 +984,7 @@ impl App {
                         self.status("그림 비교나 영상 비교를 먼저 하세요.")
                     }
                 }
-                95..=98 => {
+                95..=97 => {
                     if !self.j.done
                         || self.busy
                         || self.j.analysing
@@ -1119,6 +1119,9 @@ impl App {
                 }
                 90 | 91 => layout(h, self.big, &mut self.fonts, id == 91),
                 92 => self.status("끌어온 폴더를 확인하고 범위 추가를 누르세요."),
+                93 if self.j.recent.as_ref().is_some_and(|a| Arc::ptr_eq(&p, a)) => {
+                    self.status("비교한 두 행을 함께 보기 위해 분석 결과는 쌍 순서로 표시해요.")
+                }
                 93 => {
                     self.restore = Some(albums::selection(h, &p));
                     self.v.desc = self.v.col == arg && !self.v.desc;

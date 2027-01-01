@@ -105,6 +105,8 @@ impl App {
             unsafe {
                 let menu = CreatePopupMenu();
                 for (cmd, label) in [
+                    (96, "현재 목록의 교재 본문으로 관련본 찾기"),
+                    (97, "선택한 교재 연결 점검"),
                     (95, "현재 목록의 사진 날짜·유사 후보 분석"),
                     (99, "두 사진 축소본 나란히 비교"),
                     (100, "최근 분석 결과"),
@@ -192,12 +194,10 @@ impl App {
                     return Err("목록이 바뀌었어요. 다시 선택하세요.".into());
                 }
                 let s = selection(h, p);
-                if s.keys.iter().any(|k| {
-                    self.j
-                        .rows
-                        .iter()
-                        .find(|r| r.path == k.path)
-                        .is_none_or(|r| r.sensitive())
+                if selected(h).into_iter().any(|n| {
+                    p.line(n)
+                        .and_then(|l| p.file(&l))
+                        .is_none_or(Entry::sensitive)
                 }) {
                     return Err("민감한 경로는 모음에서 제외합니다.".into());
                 }
@@ -207,6 +207,7 @@ impl App {
                 if id <= 72 {
                     next = 68
                 } else if id == 86 {
+                    self.j.cancel_analysis();
                     next = 78
                 }
             }

@@ -189,6 +189,8 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
     p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
     match v.mode {
         68 | 78 | 79 | 83..=85 => crate::collections::render(&mut p, v, report, &found, c)?,
+        96 => crate::docs::related::find(&mut p, &found, v, c)?,
+        97 => crate::docs::lesson::check(&mut p, &found, &resolved(&v.roots), report, c)?,
         95 => crate::visual::analyse(&mut p, &found, v, c)?,
         11 => crate::space::capacity(&mut p, v, &found),
         13 | 31 | 42 => crate::plan::build(&mut p, v, &found, report, c)?,
@@ -419,7 +421,7 @@ impl Jobs {
         self.view_id += 1;
         self.filter = Control {
             quiet: self.scan.quiet.clone(),
-            pause: if v.mode == 10 && v.content.is_empty() {
+            pause: if matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty() {
                 Default::default()
             } else {
                 self.scan.pause.clone()
@@ -437,7 +439,7 @@ impl Jobs {
         self.workers.retain(|w| !w.is_finished());
         let window = self.window;
         self.workers.push(thread::spawn(move || {
-            let quick = v.mode == 10 && v.content.is_empty();
+            let quick = matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty();
             let _guard = if quick { None } else { gate.lock().ok() };
             if !quick && _guard.is_none() {
                 return;

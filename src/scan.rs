@@ -286,7 +286,7 @@ impl Entry {
     }
 }
 
-fn excluded(p: &Path) -> bool {
+pub fn excluded(p: &Path) -> bool {
     p.iter().any(|x| {
         let s = x.to_string_lossy().to_lowercase();
         matches!(

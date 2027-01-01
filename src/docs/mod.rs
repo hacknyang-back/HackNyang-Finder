@@ -1,7 +1,9 @@
 //! 문서 검색과 비교는 같은 읽기 전용 추출기를 쓴다.
 mod legacy;
+pub mod lesson;
 mod package;
 mod pdf;
+pub mod related;
 mod view;
 pub(crate) mod worker;
 
@@ -82,6 +84,31 @@ fn parse(kind: &str, data: &[u8]) -> Result<Document> {
         "docx" => package::parse(data, false)?,
         "pdf" => pdf::parse(data)?,
         "hwp" => legacy::parse(data)?,
+        "txt" | "md" | "htm" | "html" => {
+            if data.len() > 8 << 20 {
+                return Err("평문 8MiB 초과");
+            }
+            let mut text = crate::query::decode(data)?;
+            let web = matches!(kind, "html" | "htm");
+            if web {
+                text = lesson::static_text(&text)?;
+            }
+            let mut d = Document {
+                scope: if web {
+                    "정적 HTML 글자 · 스크립트와 서식 제외"
+                } else {
+                    "평문 · 줄 단위"
+                }
+                .into(),
+                ..Default::default()
+            };
+            for line in text.lines() {
+                if !line.is_empty() {
+                    d.push("p", line.into())?
+                }
+            }
+            d
+        }
         _ => return Err("지원하지 않는 문서"),
     };
     if !doc.has_text() {

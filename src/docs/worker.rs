@@ -168,7 +168,14 @@ pub(crate) fn run(
     kind: &str,
     limit: usize,
 ) -> std::result::Result<Vec<u8>, String> {
-    let mut child = Command::new(std::env::current_exe().map_err(|_| BAD)?)
+    let executable = std::env::current_exe().map_err(|_| BAD)?;
+    #[cfg(test)]
+    let executable = if crate::check::EVALUATING.get() {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/HackNyangFinder.exe")
+    } else {
+        executable
+    };
+    let mut child = Command::new(executable)
         .args([action, kind])
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())

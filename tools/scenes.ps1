@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Join-Path (Resolve-Path lab) ("scenes-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $root | Out-Null
-$seed = if ($Final) { 82000 } else { 12000 }
+$seed = if ($Final) { 118000 } else { 12000 }
 $rng = [Random]::new($seed)
 $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq image/jpeg
 function Save-Scene($b,$name,[long]$quality=90) {
@@ -35,9 +35,15 @@ foreach($n in 1..100) {
     $g.Dispose()
     $b.RotateFlip([Drawing.RotateFlipType]::Rotate90FlipNone)
     Save-Scene $b "$n-turn"
+    $b.Dispose()
+    $b=[Drawing.Bitmap]::new(256,384)
     $g=[Drawing.Graphics]::FromImage($b)
     $g.Clear([Drawing.Color]::Black)
     Save-Scene $b "$n-blank"
+    $check=[Drawing.Bitmap]::new((Join-Path $root "$n-blank.jpg"))
+    try {
+        if ($check.GetPixel(128,192).R -ne 0 -or $check.GetPixel(255,383).R -ne 0) {throw 'blank fixture mismatch'}
+    } finally { $check.Dispose() }
     $g.DrawString("terminal 10.24.0.$n",[Drawing.SystemFonts]::DefaultFont,[Drawing.Brushes]::White,10,12)
     Save-Scene $b "$n-screen"
     $g.FillRectangle([Drawing.Brushes]::Orange,50,60,$n,40)

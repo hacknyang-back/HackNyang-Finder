@@ -7,8 +7,11 @@ use crate::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-fn supported(r: &Entry) -> bool {
-    matches!(r.ext.as_str(), "hwpx" | "docx" | "pdf" | "hwp")
+pub(super) fn supported(r: &Entry) -> bool {
+    matches!(
+        r.ext.as_str(),
+        "hwpx" | "docx" | "pdf" | "hwp" | "txt" | "md" | "htm" | "html"
+    )
 }
 fn squeeze(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -68,7 +71,7 @@ fn base(r: &Entry) -> String {
     loop {
         let before = s.len();
         s = s.trim_end_matches([' ', '-', '_']).to_owned();
-        for suffix in ["최종", "수정", "사본", "복사본"] {
+        for suffix in ["진짜최종", "최종", "수정", "복사본", "사본"] {
             if let Some(t) = s.strip_suffix(suffix) {
                 s = t.into()
             }
@@ -146,6 +149,25 @@ fn diff(a: &Document, b: &Document, relax: bool) -> String {
         }
         let clip = |v: &str| v.chars().take(150).collect::<String>();
         if !add && !remove {
+            let pos = x[i]
+                .chars()
+                .zip(y[j].chars())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let near = |t: &str| {
+                t.chars()
+                    .skip(pos.saturating_sub(28))
+                    .take(64)
+                    .collect::<String>()
+            };
+            s += &format!(
+                "\r\n값이 바뀜 · A {} / B {} · {}번째 글자부터\r\n{} → {}",
+                i + 1,
+                j + 1,
+                pos + 1,
+                near(&x[i]),
+                near(&y[j])
+            );
             let nums = |v: &str| {
                 v.split(|ch: char| !ch.is_ascii_digit())
                     .filter(|t| !t.is_empty())
@@ -280,7 +302,10 @@ pub fn render(
                 "찾는 글자가 없음" => 2,
                 _ => 0,
             });
-            p.summary = format!("찾음 {hit} · 미발견 {miss} · 읽지 못함 {fail}");
+            p.summary = format!(
+                "찾음 {hit} · 미발견 {miss} · 읽지 못함 {fail} · 선택한 폴더 전체 {}개 문서",
+                ids.len()
+            );
             p.note = format!(
                 "{}\r\n\r\n행을 선택하면 앞뒤 문장과 검사 범위가 보입니다.\r\n",
                 p.summary
@@ -434,6 +459,33 @@ mod tests {
                 Default::default(),
             );
             assert_eq!(base(&r), "교재");
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn f19_values() {
+    for (left, right) in [
+        ("10.24.0.8/24", "10.24.0.9/24"),
+        ("8080:80", "8081:80"),
+        ("-p", "-P"),
+        ("/srv/www", "/srv/www/"),
+        ("1 GiB", "1 GB"),
+        ("\"abc\"", "'abc'"),
+    ] {
+        let make = |s: &str| {
+            let mut d = Document::default();
+            d.push("tc", format!("{}  {s}", "교재".repeat(120)))
+                .unwrap();
+            d
+        };
+        for relax in [false, true] {
+            let (title, detail) = compare(&make(left), &make(right), relax);
+            assert_eq!(title, "본문 차이");
+            assert!(
+                detail.contains("값이 바뀜") && detail.contains(left) && detail.contains(right)
+            );
         }
     }
 }
