@@ -202,6 +202,8 @@ fn decode(input: &[u8], kind: &str) -> Result<Decoded, &'static str> {
             return Ok((info, out, pcm));
         }
     }
+    let preview = kind.starts_with("thumb-");
+    let kind = kind.strip_prefix("thumb-").unwrap_or(kind);
     let is_png = kind == "png";
     let rotation = if is_png {
         png(input)?
@@ -213,17 +215,20 @@ fn decode(input: &[u8], kind: &str) -> Result<Decoded, &'static str> {
     } else {
         1
     };
-    let mut pixels = vec![0; MAX_AREA * 4];
+    let mut pixels = vec![0; if preview { 256 * 256 * 4 } else { MAX_AREA * 4 }];
     let status = unsafe {
         finder_image(
             input.as_ptr(),
             input.len() as _,
-            is_png.into(),
+            i32::from(is_png) + 2 * i32::from(preview),
             pixels.as_mut_ptr(),
             pixels.len() as _,
             info.as_mut_ptr(),
         )
     };
+    if status < 0 && preview {
+        return Err("축소 해독 미지원 또는 5천만 픽셀 한도 초과");
+    }
     if status < 0 {
         return Err(LARGE);
     }

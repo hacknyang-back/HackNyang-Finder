@@ -52,8 +52,18 @@ pub struct Line {
     pub group: usize,
 }
 
+#[derive(Clone, Default)]
+pub struct PhotoInfo {
+    pub taken: String,
+    pub device: String,
+    pub conflict: bool,
+}
+pub type TextIndex = Arc<std::collections::BTreeMap<crate::collections::Key, String>>;
+pub type Photos = Arc<std::collections::BTreeMap<crate::collections::Key, PhotoInfo>>;
 #[derive(Default)]
 pub struct Page {
+    pub texts: TextIndex,
+    pub photos: Photos,
     pub gallery: Option<crate::visual::Gallery>,
     pub preview: Option<crate::music::Preview>,
     pub order: Vec<usize>,
@@ -131,6 +141,13 @@ impl Page {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub texts: TextIndex,
+    pub photos: Photos,
+    pub engine: PathBuf,
+    pub output: PathBuf,
+    pub ocr_page: Option<u16>,
+    pub dictionary: Arc<crate::classify::Dictionary>,
+    pub book: crate::collections::Book,
     pub acoustic: bool,
     pub mode: u16,
     pub text: String,
@@ -148,7 +165,20 @@ pub struct View {
 }
 
 pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
-    if matches!(v.mode, 60 | 61) {
+    if matches!(v.mode, 124 | 125) {
+        let r = rows
+            .iter()
+            .find(|r| v.selected.contains(&r.path))
+            .ok_or("원본 미확인")?;
+        let note = crate::converter::convert(r, &v.engine, &v.output, v.ocr_page, &v.roots, c)?;
+        return Ok(Page {
+            rows,
+            summary: "새 사본 1개 · 상세 확인".into(),
+            note,
+            ..Default::default()
+        });
+    }
+    if matches!(v.mode, 60 | 61 | 99) {
         return crate::visual::render(rows, v, c);
     }
     if v.mode == 53 {
@@ -157,15 +187,27 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
     if (48..=50).contains(&v.mode) {
         return crate::docs::render(rows, report, v, c);
     }
+    if v.mode == 120 {
+        let mut page = Page {
+            rows,
+            ..Default::default()
+        };
+        v.dictionary.search(&mut page, &v.text, c)?;
+        return Ok(page);
+    }
     let q = Query::parse(&v.text)?;
-    let mut found = vec![];
-    let mut issues = report.clone();
-    let needle = fold(&v.content);
+    let mut found = Vec::with_capacity(rows.len().min(16384));
+    let mut issues = std::borrow::Cow::Borrowed(report);
+    let needle = if v.content.is_empty() {
+        String::new()
+    } else {
+        fold(&v.content)
+    };
     for (i, r) in rows.iter().enumerate() {
         if i % 2048 == 0 && !c.tick(0) {
             return Err("취소".into());
         }
-        if !q.matches(r) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
+        if !q.with_view(r, v) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
             continue;
         }
         if !needle.is_empty() {
@@ -173,7 +215,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
                 Ok(true) => (),
                 Ok(false) => continue,
                 Err(s) => {
-                    issues.issue(s);
+                    issues.to_mut().issue(s);
                     continue;
                 }
             }
@@ -185,8 +227,13 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
         ..Default::default()
     };
     p.summary = format!("결과 {}개", found.len());
-    p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
+    p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일\r\n태그:여행 분류:미검토".into();
     match v.mode {
+        68 | 78 | 79 | 83..=85 => crate::collections::render(&mut p, v, report, &found, c)?,
+        96 => crate::docs::related::find(&mut p, &found, v, c)?,
+        97 => crate::docs::lesson::check(&mut p, &found, &resolved(&v.roots), report, c)?,
+        98 => crate::classify::inspect(&mut p, &found, c)?,
+        95 => crate::visual::analyse(&mut p, &found, v, c)?,
         11 => crate::space::capacity(&mut p, v, &found),
         13 | 31 | 42 => crate::plan::build(&mut p, v, &found, report, c)?,
         12 => crate::space::pair(&mut p, v, &found, c, !issues.issues.is_empty())?,
@@ -224,6 +271,14 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
             if v.desc { ord.reverse() } else { ord }
         })
     }
+    if q.needs_text() {
+        p.summary += &format!(" · 이번 본문 색인 {}개에서 확인", v.texts.len());
+        p.note += "\r\n먼저 교재 본문으로 관련본 찾기를 실행하세요. 제목은 첫 문단 추정, 본문은 문단 안에서 찾습니다. 대소문자를 구별하지 않으므로 실제 차이는 문서 비교에서 확인하세요.";
+    }
+    if q.needs_photo() {
+        p.summary += &format!(" · 이번 사진 분석 {}개에서 확인", v.photos.len());
+        p.note += "\r\n촬영일과 기기 조건은 이번에 해독한 사진만 검사합니다. 검색칸을 비우고 사진 날짜·유사 후보 분석을 먼저 실행하세요. 날짜 충돌은 별도 조건입니다.";
+    }
     if !issues.issues.is_empty() {
         let s = issues.summary();
         p.summary += &format!(" · 일부 결과  {s}");
@@ -233,6 +288,9 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
 }
 
 pub enum Event {
+    Offline,
+    Tile(usize, Option<Vec<u32>>),
+    Analysis(u64, u16, Result<Arc<Page>, String>),
     Progress(usize, String),
     Ready(Arc<Rows>, Report, bool),
     Page(Result<Arc<Page>, String>),
@@ -248,7 +306,9 @@ fn wake(window: usize) {
         }
     }
 }
+type Work = Box<dyn FnOnce() + Send>;
 pub struct Jobs {
+    pending: [Option<Work>; 4],
     pub window: usize,
     pub tx: SyncSender<Packet>,
     pub rx: Receiver<Packet>,
@@ -256,10 +316,16 @@ pub struct Jobs {
     pub view_id: u64,
     pub scan: Control,
     pub filter: Control,
+    pub tile_id: u64,
+    thumbnail: Control,
+    pub analysis: Control,
+    pub analysing: bool,
+    pub recent: Option<Arc<Page>>,
+    pub analysis_id: u64,
     pub rows: Arc<Rows>,
     pub report: Report,
     pub done: bool,
-    gate: Arc<Mutex<()>>,
+    pub gate: Arc<Mutex<()>>,
     workers: Vec<thread::JoinHandle<()>>,
 }
 
@@ -274,10 +340,17 @@ impl Default for Jobs {
             view_id: 0,
             scan: Control::default(),
             filter: Control::default(),
+            tile_id: 0,
+            thumbnail: Default::default(),
+            analysis: Control::default(),
+            analysing: false,
+            recent: None,
+            analysis_id: 0,
             rows: Arc::default(),
             report: Report::default(),
             done: false,
             gate: Arc::default(),
+            pending: Default::default(),
             workers: vec![],
         }
     }
@@ -286,8 +359,99 @@ impl Default for Jobs {
 impl Jobs {
     pub fn reap(&mut self) {
         self.workers.retain(|w| !w.is_finished());
+        for slot in &mut self.pending {
+            if self.workers.len() >= 6 {
+                break;
+            }
+            if let Some(work) = slot.take() {
+                self.workers.push(thread::spawn(work))
+            }
+        }
+    }
+    pub fn waiting(&self) -> bool {
+        self.pending.iter().any(Option::is_some)
+    }
+    // 종류마다 최신 요청만 남긴다. 취소된 I/O가 끝나기 전에 스레드가 폭증하지 않게 한다.
+    fn schedule(&mut self, slot: usize, work: impl FnOnce() + Send + 'static) {
+        self.pending[slot] = Some(Box::new(work));
+        self.reap();
+    }
+    pub fn cancel_tile(&mut self) {
+        self.pending[2] = None;
+        self.thumbnail.cancel();
+        self.tile_id += 1;
+    }
+    pub fn tile(&mut self, i: usize, r: Arc<Entry>) {
+        self.cancel_tile();
+        self.thumbnail = Control {
+            pause: self.scan.pause.clone(),
+            quiet: self.scan.quiet.clone(),
+            ..Default::default()
+        };
+        let (c, tx, id, gate, window) = (
+            self.thumbnail.clone(),
+            self.tx.clone(),
+            self.tile_id,
+            self.gate.clone(),
+            self.window,
+        );
+        self.schedule(2, move || {
+            let Ok(_guard) = gate.lock() else { return };
+            if !c.tick(0) {
+                return;
+            }
+            let bits = crate::visual::tile(&r, &c);
+            if c.tick(0) {
+                let _ = tx.send((id, Event::Tile(i, bits)));
+                wake(window)
+            }
+        });
+    }
+    pub fn cancel_analysis(&mut self) {
+        self.pending[3] = None;
+        self.analysis.cancel();
+        self.analysing = false;
+        self.analysis_id += 1;
+        self.recent = None;
+    }
+    pub fn analyse(&mut self, v: View) {
+        self.cancel_analysis();
+        self.analysing = true;
+        self.analysis = Control {
+            pause: self.scan.pause.clone(),
+            quiet: self.scan.quiet.clone(),
+            ..Default::default()
+        };
+        let (c, id, view, rows, rep, tx, window, gate) = (
+            self.analysis.clone(),
+            self.analysis_id,
+            self.view_id,
+            self.rows.clone(),
+            self.report.clone(),
+            self.tx.clone(),
+            self.window,
+            self.gate.clone(),
+        );
+        self.schedule(3, move || {
+            use windows_sys::Win32::System::Threading::*;
+            unsafe {
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+            let Ok(_lock) = gate.lock() else { return };
+            if !c.tick(0) {
+                return;
+            }
+            let p = render(rows, &rep, &v, &c);
+            if c.tick(0) {
+                let _ = tx.send((id, Event::Analysis(view, v.mode, p.map(Arc::new))));
+                wake(window)
+            }
+        });
     }
     pub fn stop(&mut self) {
+        self.cancel_tile();
+        self.cancel_analysis();
+        self.pending = Default::default();
         self.scan.cancel();
         self.filter.cancel();
         for w in &self.workers {
@@ -301,11 +465,10 @@ impl Jobs {
         self.stop();
         let (_, empty) = sync_channel(1);
         self.rx = empty;
-        for w in self.workers.drain(..) {
-            let _ = w.join();
-        }
+        // 취소된 자식의 정리는 워커가 맡는다. 창 스레드는 느린 I/O를 기다리지 않는다.
+        self.workers.clear();
     }
-    pub fn start(&mut self, roots: Roots) {
+    pub fn start(&mut self, roots: Roots, mut expected: Report) {
         self.stop();
         self.rows = Arc::default();
         self.report = Report::default();
@@ -314,9 +477,16 @@ impl Jobs {
             ..Default::default()
         };
         let (c, id, tx) = (self.scan.clone(), self.id, self.tx.clone());
-        self.workers.retain(|w| !w.is_finished());
         let window = self.window;
-        self.workers.push(thread::spawn(move || {
+        self.schedule(1, move || {
+            expected
+                .ids
+                .retain(|(p, _)| roots.iter().any(|(root, r)| root == p && *r != Role::Skip));
+            if roots.iter().any(|(p, _)| local(p).is_err()) || !expected.valid() {
+                let _ = tx.send((id, Event::Offline));
+                wake(window);
+                return;
+            }
             let roots = resolved(&roots);
             let watch = Watch::start(&roots);
             let mut rows = vec![];
@@ -356,17 +526,27 @@ impl Jobs {
                 });
                 if watch.changed() || !report.valid() || reconnected {
                     let _ = tx.send((id, Event::Changed));
+                    wake(window);
                     break;
                 }
             }
-        }));
+        });
     }
     pub fn refresh(&mut self, v: View) {
         self.filter.cancel();
         self.view_id += 1;
+        let quick = matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty();
         self.filter = Control {
-            quiet: self.scan.quiet.clone(),
-            pause: self.scan.pause.clone(),
+            quiet: if quick {
+                Default::default()
+            } else {
+                self.scan.quiet.clone()
+            },
+            pause: if quick {
+                Default::default()
+            } else {
+                self.scan.pause.clone()
+            },
             ..Default::default()
         };
         let (c, tx, id, rows, report, gate) = (
@@ -377,10 +557,12 @@ impl Jobs {
             self.report.clone(),
             self.gate.clone(),
         );
-        self.workers.retain(|w| !w.is_finished());
         let window = self.window;
-        self.workers.push(thread::spawn(move || {
-            let Ok(_guard) = gate.lock() else { return };
+        self.schedule(0, move || {
+            let _guard = if quick { None } else { gate.lock().ok() };
+            if !quick && _guard.is_none() {
+                return;
+            }
             if !c.tick(0) {
                 return;
             }
@@ -389,6 +571,34 @@ impl Jobs {
                 let _ = tx.send((id, Event::Page(p.map(Arc::new))));
                 wake(window);
             }
-        }));
+        });
     }
+}
+
+#[test]
+fn f08_latest_request_only() {
+    use std::sync::Barrier;
+    let mut j = Jobs::default();
+    let b = Arc::new(Barrier::new(7));
+    for _ in 0..6 {
+        let barrier = b.clone();
+        j.schedule(0, move || {
+            barrier.wait();
+        });
+    }
+    let (tx, rx) = sync_channel(1);
+    for n in 0..100 {
+        let sender = tx.clone();
+        j.schedule(0, move || {
+            sender.try_send(n).unwrap();
+        });
+    }
+    b.wait();
+    assert!(j.waiting());
+    assert_eq!(j.workers.len(), 6);
+    for worker in j.workers.drain(..) {
+        worker.join().unwrap();
+    }
+    j.reap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), 99);
 }

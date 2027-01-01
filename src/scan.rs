@@ -66,7 +66,18 @@ pub fn local(p: &Path) -> io::Result<PathBuf> {
     Ok(out.into())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Ord, PartialOrd)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    Ord,
+    PartialOrd,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum Role {
     #[default]
     Target,
@@ -198,6 +209,7 @@ pub struct Entry {
     pub ext: String,
     pub meta: Meta,
     pub role: Role,
+    pub unknown_link: bool,
 }
 
 impl Entry {
@@ -210,6 +222,7 @@ impl Entry {
             name,
             ext,
             path,
+            unknown_link: false,
             meta,
             role,
         }
@@ -223,7 +236,8 @@ impl Entry {
         Ok(f)
     }
     pub fn sensitive(&self) -> bool {
-        self.key.contains("chat")
+        self.unknown_link
+            || self.key.contains("chat")
             || self.key.contains("대화")
             || self.key.contains("비밀")
             || self.key.contains("secret")
@@ -286,7 +300,7 @@ impl Entry {
     }
 }
 
-fn excluded(p: &Path) -> bool {
+pub fn excluded(p: &Path) -> bool {
     p.iter().any(|x| {
         let s = x.to_string_lossy().to_lowercase();
         matches!(
@@ -402,7 +416,8 @@ impl Report {
     }
     pub fn valid(&self) -> bool {
         self.ids.iter().all(|(p, id)| {
-            check_dirs(p).is_ok()
+            local(p).is_ok()
+                && check_dirs(p).is_ok()
                 && open(p, false)
                     .and_then(|f| meta(&f))
                     .is_ok_and(|m| m.id == *id)
@@ -415,6 +430,8 @@ pub fn scan(roots: &Roots, c: &Control, mut emit: impl FnMut(Rows, &Report)) -> 
     let mut report = Report::default();
     let mut seen = HashSet::new();
     let mut batch = vec![];
+    // 여러 이름이 있는 객체는 끝까지 정책을 모은 뒤에만 공개한다.
+    let mut links = BTreeMap::<Id, Vec<Entry>>::new();
     let mut stack = vec![];
     let own = std::env::current_exe()
         .ok()
@@ -493,13 +510,43 @@ pub fn scan(roots: &Roots, c: &Control, mut emit: impl FnMut(Rows, &Report)) -> 
             }
             match open(&p, false).and_then(|f| meta(&f)) {
                 Ok(m) => {
-                    batch.push(Arc::new(Entry::new(p.clone(), m, role(&p, roots))));
+                    let row = Entry::new(p.clone(), m, role(&p, roots));
+                    if m.links > 1 {
+                        links.entry(m.id).or_default().push(row);
+                        continue;
+                    }
+                    batch.push(Arc::new(row));
                     report.count += 1;
                     if batch.len() == 256 || report.count == 1 {
                         emit(std::mem::take(&mut batch), &report)
                     }
                 }
                 Err(e) => report.error(e),
+            }
+        }
+    }
+    for (_, entries) in links {
+        if !c.tick(0) {
+            return report;
+        }
+        let hidden = entries
+            .iter()
+            .any(|r| r.sensitive() || r.meta.links as usize != entries.len());
+        let policy = entries
+            .iter()
+            .map(|r| r.role)
+            .max()
+            .unwrap_or(Role::Protect);
+        for mut entry in entries {
+            entry.role = policy;
+            entry.unknown_link = hidden;
+            if hidden {
+                entry.role = Role::Protect;
+            }
+            batch.push(Arc::new(entry));
+            report.count += 1;
+            if batch.len() == 256 {
+                emit(std::mem::take(&mut batch), &report)
             }
         }
     }

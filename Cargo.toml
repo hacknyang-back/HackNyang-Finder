@@ -1,6 +1,6 @@
 [package]
 name = "HackNyangFinder"
-version = "0.4.0-preview.1"
+version = "0.5.0-preview.1"
 edition = "2024"
 license = "Apache-2.0"
 include = ["src/**", "tools/codec.cmd", "app.manifest", "build.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "NOTICE.txt"]
@@ -17,6 +17,8 @@ windows-sys = {version="=0.61.2", features=[
 "Win32_System_Com","Win32_Security_Cryptography","Win32_Security","Win32_Security_Authorization","Win32_Globalization","Win32_System_JobObjects","Win32_System_Time","Win32_System_Ioctl","Win32_System_IO",
 "Win32_System_SystemInformation","Win32_System_Diagnostics_ToolHelp","Win32_UI_Controls_Dialogs"
 ]}
+serde_json = "=1.0.158"
+serde = { version = "=1.0.230", features = ["derive","rc"] }
 
 [profile.release]
 opt-level = 2

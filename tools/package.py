@@ -36,13 +36,17 @@ archive = out / f'HackNyang-Finder-v{version}-Windows-x64.zip'
 checksum = out / 'SHA256SUMS.txt'
 if set(out.iterdir()) - {archive, checksum}:
     raise SystemExit('공개 폴더에 다른 파일이 있습니다. 기존 파일은 변경하지 않았습니다.')
+notice = Path('NOTICE.txt').read_bytes()
+rust_version = subprocess.check_output(['rustc', '--version'], text=True).split()[1]
+if f'Rust {rust_version} 표준 라이브러리'.encode() not in notice:
+    raise SystemExit('Rust 버전이 바뀌었습니다. python tools/notices.py로 고지를 갱신하세요.')
 sysroot = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip())
 copyright_file = sysroot / 'share/doc/rust/COPYRIGHT-library.html'
 exe_hash = hashlib.sha256(blob).hexdigest()
 files = {
     name: blob,
     'LICENSE': Path('LICENSE').read_bytes(),
-    'NOTICE.txt': Path('NOTICE.txt').read_bytes(),
+    'NOTICE.txt': notice,
     '시작하기.md': Path('START.md').read_bytes(),
     'Rust-COPYRIGHT-library.html': copyright_file.read_bytes(),
     'SHA256SUMS.txt': f'{exe_hash}  {name}\n'.encode('ascii'),

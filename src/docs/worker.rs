@@ -93,7 +93,7 @@ fn unpack(mut b: &[u8]) -> std::result::Result<Document, String> {
     }
     Ok(doc)
 }
-struct Job(HANDLE);
+pub(crate) struct Job(HANDLE);
 impl Drop for Job {
     fn drop(&mut self) {
         unsafe {
@@ -101,7 +101,7 @@ impl Drop for Job {
         }
     }
 }
-fn restrict(child: &Child, visual: bool) -> Result<Job> {
+pub(crate) fn restrict(child: &Child, visual: bool) -> Result<Job> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_PROCESS_MEMORY
@@ -168,7 +168,14 @@ pub(crate) fn run(
     kind: &str,
     limit: usize,
 ) -> std::result::Result<Vec<u8>, String> {
-    let mut child = Command::new(std::env::current_exe().map_err(|_| BAD)?)
+    let executable = std::env::current_exe().map_err(|_| BAD)?;
+    #[cfg(test)]
+    let executable = if crate::check::EVALUATING.get() {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/HackNyangFinder.exe")
+    } else {
+        executable
+    };
+    let mut child = Command::new(executable)
         .args([action, kind])
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())

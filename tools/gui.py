@@ -6,6 +6,24 @@ u=C.windll.user32
 k=C.windll.kernel32
 g=C.windll.gdi32
 u.SetProcessDPIAware()
+# x64 핸들과 포인터를 Python 기본 32비트 정수로 자르지 않는다.
+u.GetDC.argtypes=[W.HWND]
+u.GetDC.restype=W.HDC
+u.ReleaseDC.argtypes=[W.HWND,W.HDC]
+g.CreateCompatibleBitmap.argtypes=[W.HDC,C.c_int,C.c_int]
+g.CreateCompatibleBitmap.restype=W.HANDLE
+g.GetPixel.argtypes=[W.HDC,C.c_int,C.c_int]
+g.GetPixel.restype=W.DWORD
+g.CreateCompatibleDC.argtypes=[W.HDC]
+g.CreateCompatibleDC.restype=W.HDC
+g.CreateDIBSection.argtypes=[W.HDC,C.c_void_p,W.UINT,C.POINTER(C.c_void_p),W.HANDLE,W.DWORD]
+g.CreateDIBSection.restype=W.HANDLE
+g.SelectObject.argtypes=[W.HDC,W.HANDLE]
+g.SelectObject.restype=W.HANDLE
+g.DeleteObject.argtypes=[W.HANDLE]
+g.DeleteDC.argtypes=[W.HDC]
+g.PatBlt.argtypes=[W.HDC,C.c_int,C.c_int,C.c_int,C.c_int,W.DWORD]
+u.PrintWindow.argtypes=[W.HWND,W.HDC,W.UINT]
 u.SendMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM]
 u.SendMessageW.restype=W.LPARAM
 def wait(fn,timeout=7):
@@ -42,32 +60,70 @@ def done(s='완료'):
     time.sleep(.105)
     wait(lambda:s in get(7))
     print(get(7),count())
-def snap(name,mask=True):
+def snap(name,mask=True,*,client_only=False,public_columns=False):
     time.sleep(.15)
+    pid=W.DWORD()
+    assert h and u.GetWindowThreadProcessId(h,C.byref(pid)) and pid.value==proc.pid
     r=W.RECT()
-    u.GetClientRect(h,C.byref(r))
+    assert u.GetClientRect(h,C.byref(r))
     w,b=r.right,r.bottom
-    dc=u.GetDC(h); m=g.CreateCompatibleDC(dc);bmp=g.CreateCompatibleBitmap(dc,w,b);old=g.SelectObject(m,bmp)
-    assert u.PrintWindow(h,m,3)
-    # 캡처에서 경로가 나올 수 있는 입력 칸, 범위와 목록 경로 열을 가린다.
-    for n in ((2,8,5) if mask else ()):
-        u.GetWindowRect(ctl(n),C.byref(r));u.MapWindowPoints(0,h,C.byref(r),2)
-        if n==5:r.left+=558
-        if r.left<r.right:g.PatBlt(m,r.left,r.top,r.right-r.left,r.bottom-r.top,0x00ff0062)
-    g.SelectObject(m,old)
-    raw=C.create_string_buffer(w*b*4)
-    header=struct.pack('<IiiHHIIiiII',40,w,-b,1,32,0,0,0,0,0,0)
-    assert g.GetDIBits(m,bmp,0,b,raw,header,0)
+    assert w>0 and b>0
+    # 자체 창만 메모리 비트맵에 그린다. 실패 시에도 선택 개체와 DC를 반환한다.
+    m=g.CreateCompatibleDC(0)
+    assert m,'CreateCompatibleDC'
+    bmp=old=None
+    try:
+        header=struct.pack('<IiiHHIIiiII',40,w,-b,1,32,0,w*b*4,0,0,0,0)
+        bits=C.c_void_p()
+        bmp=g.CreateDIBSection(m,header,0,C.byref(bits),None,0)
+        assert bmp and bits.value,'CreateDIBSection'
+        old=g.SelectObject(m,bmp)
+        assert old and old!=C.c_void_p(-1).value,'SelectObject'
+        # 마스크를 그리기 전에 실제 창 내용이 있는지 먼저 확인한다.
+        for flags in ((1,3,1) if client_only else (3,1,3)):
+            C.memset(bits.value,0,w*b*4)
+            if u.PrintWindow(h,m,flags):
+                g.GdiFlush()
+                if len(set(C.string_at(bits.value,w*b*4)[1::4]))>1:
+                    break
+            print('자체 창 캡처 재시도',flags,flush=True)
+            assert u.GetWindowThreadProcessId(h,C.byref(pid)) and pid.value==proc.pid
+            u.RedrawWindow(h,None,None,0x185)  # 무효화 후 자식 창까지 즉시 다시 그린다.
+            time.sleep(.2)
+        else:
+            raise AssertionError('PrintWindow 실패 또는 빈 화면')
+        for n in ((2,8,5) if mask else ()):
+            target=ctl(n)
+            if target and u.IsWindowVisible(target):
+                assert u.GetWindowRect(target,C.byref(r))
+                u.MapWindowPoints(0,h,C.byref(r),2)
+                if n==5:
+                    if public_columns:
+                        # 공개용 합성 수업 화면에서 경로 앞의 열만 표시한다.
+                        assert not u.GetScrollPos(target,0)
+                        widths=[u.SendMessageW(target,4125,i,0) for i in range(4)]
+                        assert min(widths)>0
+                        r.left+=sum(widths)
+                    else:
+                        r.left+=558
+                if r.left<r.right:
+                    assert g.PatBlt(m,r.left,r.top,r.right-r.left,r.bottom-r.top,0x00ff0062)
+        g.GdiFlush()
+        raw=C.string_at(bits.value,w*b*4)
+        assert len(set(raw[1::4]))>1,'빈 창 캡처'
+    finally:
+        if old and old!=C.c_void_p(-1).value:g.SelectObject(m,old)
+        if bmp:g.DeleteObject(bmp)
+        g.DeleteDC(m)
     out=bytearray()
     for i in range(b):
         row=raw[i*w*4:(i+1)*w*4]
         rgb=bytearray(w*3);rgb[::3]=row[2::4];rgb[1::3]=row[1::4];rgb[2::3]=row[::4];out+=b'\0'+rgb
     def chunk(t,d):return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
-    folder=Path(os.environ.get('FINDER_EVIDENCE_ROOT','evidence'))
+    folder=Path(os.environ.get('FINDER_EVIDENCE_ROOT','lab/results'))
     dest=folder/(os.environ.get('FINDER_EVIDENCE','') if '/' not in name else '')/(name+'.png')
     dest.parent.mkdir(parents=True,exist_ok=True)
     dest.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,b,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(out))+chunk(b'IEND',b''))
-    g.DeleteObject(bmp);g.DeleteDC(m);u.ReleaseDC(h,dc)
 def fixture():
     base=Path(tempfile.mkdtemp(dir='lab')).absolute()
     a=base/'정리';b=base/'보호';a.mkdir();b.mkdir()

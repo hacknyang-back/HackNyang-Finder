@@ -278,3 +278,136 @@ fn s03_delete_resync() {
     }
     assert_eq!(collect(&roots).0.len(), 30);
 }
+
+thread_local! {pub static EVALUATING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[test]
+#[ignore = "tools/scenes.ps1 생성 후 영상 포함 실행 파일로 독립 실행"]
+fn accuracy08() {
+    use std::sync::Arc;
+    let lab = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lab");
+    let root = PathBuf::from(fs::read_to_string(lab.join("corpus")).unwrap().trim());
+    assert_eq!(root.parent(), Some(lab.as_path()));
+    assert!(
+        root.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("scenes-")
+    );
+    check_dirs(&root).unwrap();
+    let (rows, rep) = collect(&vec![(local(&root).unwrap(), Role::Target)]);
+    assert_eq!(rows.len(), 1123);
+    assert!(rep.issues.is_empty());
+    let rows = Arc::new(rows);
+    let mut pairs = String::new();
+    EVALUATING.set(true);
+    for mode in [95, 96] {
+        let v = crate::model::View {
+            mode,
+            col: -1,
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        let p = crate::model::render(rows.clone(), &rep, &v, &Control::default()).unwrap();
+        println!("{} · {:?}", p.summary, start.elapsed());
+        for pair in
+            p.items.as_chunks::<2>().0.iter().take_while(|p| {
+                p[0].kind.starts_with("후보 ") || p[0].kind.starts_with("교재 후보 ")
+            })
+        {
+            assert_eq!(pair[0].kind, pair[1].kind);
+            pairs.push_str(&format!(
+                "{}\t{}\n",
+                p.file(&pair[0]).unwrap().name,
+                p.file(&pair[1]).unwrap().name
+            ))
+        }
+        for line in p.items.iter().filter(|l| {
+            p.file(l).unwrap().name.starts_with("large-") && !l.kind.starts_with("후보 ")
+        }) {
+            println!("{}", line.detail.lines().next().unwrap())
+        }
+    }
+    EVALUATING.set(false);
+    fs::write(lab.join("pairs.tsv"), pairs).unwrap();
+}
+
+#[test]
+fn f03_f12_policy() {
+    let dir = sandbox();
+    let a = dir.join("수업");
+    let b = dir.join("보호");
+    fs::create_dir(&a).unwrap();
+    fs::create_dir(&b).unwrap();
+    fs::write(a.join("한글.md"), b"#test").unwrap();
+    fs::hard_link(a.join("한글.md"), b.join("link.md")).unwrap();
+    let mut roots = vec![(dir.clone(), Role::Target), (b.clone(), Role::Protect)];
+    let (rows, _) = collect(&roots);
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|r| r.role == Role::Protect && crate::plan::eligible(r).is_err())
+    );
+    roots.push((b, Role::Skip));
+    let (rows, rep) = collect(&roots);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].sensitive());
+    let p = crate::model::render(
+        std::sync::Arc::new(rows),
+        &rep,
+        &crate::model::View {
+            mode: 83,
+            roots,
+            ..Default::default()
+        },
+        &Control::default(),
+    )
+    .unwrap();
+    assert_eq!(p.len(), 0);
+}
+#[test]
+fn f08_cancel_full_channel() {
+    use crate::model::*;
+    let mut j = Jobs::default();
+    for _ in 0..6 {
+        assert!(j.tx.try_send((0, Event::Changed)).is_ok())
+    }
+    j.refresh(View {
+        mode: 10,
+        ..Default::default()
+    });
+    j.analyse(View {
+        mode: 95,
+        ..Default::default()
+    });
+    for _ in 0..50 {
+        j.refresh(View {
+            mode: 10,
+            ..Default::default()
+        });
+    }
+    j.stop();
+    assert!(!j.waiting());
+    assert!(!j.analysing && j.recent.is_none());
+    let start = std::time::Instant::now();
+    j.close();
+    assert!(start.elapsed().as_millis() < 250);
+}
+
+#[test]
+fn f07_reused_root_before_scan() {
+    use crate::model::*;
+    let root = local(&sandbox()).unwrap();
+    fs::write(root.join("재연결.txt"), "hello").unwrap();
+    let roots = vec![(root, Role::Target)];
+    let (_, mut rep) = collect(&roots);
+    rep.ids[0].1.0 ^= 1;
+    let mut j = Jobs::default();
+    j.start(roots, rep);
+    let (_, ev) =
+        j.rx.recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+    assert!(matches!(ev, Event::Offline));
+    assert!(j.rows.is_empty());
+    j.close();
+}
