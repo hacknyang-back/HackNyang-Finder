@@ -81,6 +81,9 @@ impl App {
     }
     pub(super) fn collection(&mut self, id: u16, p: &Page) -> Result<(), String> {
         let h = self.h;
+        if id >= 111 {
+            return self.memory(id);
+        }
         if id == 63 {
             let open = get(h, 63) != "파일 도구";
             set(
@@ -110,6 +113,12 @@ impl App {
                     (61, "영상 비교"),
                     (62, "나란히 보기"),
                     (20, "원본 경로 복사"),
+                    (111, "내 PC에서 모음과 선택만 기억"),
+                    (112, "현재 위치의 이름 목록까지 기억"),
+                    (113, "내 PC에서 기록 불러오기"),
+                    (114, "마지막 확인 목록 · 읽기 전용"),
+                    (115, "이 창의 기억 해제"),
+                    (116, "저장 기록 지우기"),
                     (63, "파일 도구로 전환"),
                 ] {
                     AppendMenuW(menu, MF_STRING, cmd, wide(label).as_ptr());
@@ -281,6 +290,129 @@ impl App {
         }
         self.refill();
         self.open_list(next);
+        Ok(())
+    }
+}
+
+impl App {
+    fn memory(&mut self, id: u16) -> Result<(), String> {
+        use crate::memory::*;
+        let h = self.h;
+        if id == 114 {
+            let list = self
+                .previous
+                .as_ref()
+                .ok_or("이름 목록을 기억한 기록이 없어요.")?;
+            if list.scope.roots != self.v.roots {
+                return Err("선택 범위가 바뀌어 이전 목록을 숨겼어요.".into());
+            }
+            let q = crate::query::fold(&get(h, 1).to_string_lossy());
+            let mut page = Page::default();
+            for path in list.files.keys() {
+                if crate::query::fold(&show(path)).contains(&q) {
+                    page.items.push(Line {
+                        title: show(path),
+                        kind: "이전 목록".into(),
+                        detail: "현재 연결·존재 미확인 · 열기와 비교 잠김".into(),
+                        ..Default::default()
+                    })
+                }
+            }
+            self.j.stop();
+            self.due = None;
+            self.busy = false;
+            self.status(&format!(
+                "마지막 확인 {} · 이전 목록 {}개 · 현재 존재 미확인 · 다시 검사로 복귀",
+                date((list.time as i64 + 11644473600) * 10000000),
+                page.len()
+            ));
+            self.display(Arc::new(page));
+            return Ok(());
+        }
+        if id == 115 {
+            self.previous = None;
+            self.record = None;
+            self.v.book = Default::default();
+            self.history = Default::default();
+            self.refill();
+            self.open_list(10);
+            return Ok(());
+        }
+        let dir = location()?;
+        let ask = |msg: &str| unsafe {
+            MessageBoxW(
+                h,
+                wide(msg).as_ptr(),
+                w!("내 PC에서 기억하기"),
+                MB_OKCANCEL | MB_DEFBUTTON2,
+            ) == IDOK
+        };
+        if id == 113 {
+            if !self.v.roots.is_empty() || !self.v.book.albums.is_empty() {
+                return Err("새 창에서 불러오세요. 이번 창의 선택을 유지했어요.".into());
+            }
+            let (r, m) = load(&dir)?;
+            if !ask(
+                "저장했던 모음과 위치를 불러올까요? 이전 목록은 읽기 전용입니다. 다시 검사를 눌러 현재 연결을 확인하세요.",
+            ) {
+                return Ok(());
+            }
+            self.v.roots = r.scope.roots;
+            self.v.book = r.book;
+            self.previous = r.list;
+            self.record = Some(m);
+            self.refill();
+            self.history = Default::default();
+            set(
+                h,
+                8,
+                &self
+                    .v
+                    .roots
+                    .iter()
+                    .map(|(p, r)| format!("{} · {}", r.label(), show(p)))
+                    .collect::<Vec<_>>()
+                    .join("\r\n"),
+            );
+            self.status(
+                "불러왔어요. 다시 검사 또는 도구 더보기에서 마지막 확인 목록을 선택하세요.",
+            );
+        } else if id == 116 {
+            if self.record.is_none() {
+                return Err("이 창에서 저장하거나 불러온 기록만 지울 수 있어요.".into());
+            }
+            if ask(
+                "저장한 모음과 이전 이름 목록을 지울까요? 이번 창의 분류는 남습니다. 디스크 완전 소거는 보장하지 않아요.",
+            ) {
+                self.record = save(&dir, None, self.record)?;
+                self.previous = None;
+                self.status("저장한 기록을 지웠어요. 자동 저장은 하지 않습니다.")
+            }
+        } else {
+            if !self.j.done || !crate::collections::complete(&self.j.report) {
+                return Err("폴더 검사를 끝낸 뒤 다시 시도하세요.".into());
+            }
+            let what = if id == 112 {
+                "선택한 폴더의 파일 이름 목록과 검토 기준까지"
+            } else {
+                "모음과 직접 선택만 · 기존 이름 목록은 잊어요"
+            };
+            if !ask(&format!(
+                "{what}\r\n저장 위치 {}\r\n경로와 검색 조건도 민감할 수 있어요. 현재 Windows 사용자로 보호합니다. 자동 저장은 없어요. 도구 더보기에서 기억 해제 또는 저장 기록 지우기를 선택하세요.",
+                show(&dir)
+            )) {
+                return Ok(());
+            }
+            let r = Record::snapshot(
+                Scope::new(&self.v.roots, &self.j.report),
+                &self.v.book,
+                &self.j.rows,
+                id == 112,
+            )?;
+            self.record = save(&dir, Some(&r), self.record)?;
+            self.previous = r.list;
+            self.status("이 시점의 선택을 기억했어요. 다음 변경도 직접 저장하세요.")
+        }
         Ok(())
     }
 }

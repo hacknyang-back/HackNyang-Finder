@@ -570,6 +570,8 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
 }
 
 struct App {
+    record: Option<Meta>,
+    previous: Option<crate::collections::Baseline>,
     history: crate::collections::History,
     back: Option<albums::Back>,
     restore: Option<albums::Selection>,
@@ -972,7 +974,7 @@ impl App {
                         self.status("그림 비교나 영상 비교를 먼저 하세요.")
                     }
                 }
-                63..=89 => {
+                63..=89 | 111..=116 => {
                     if let Err(e) = self.collection(id, &p) {
                         self.status(&e)
                     }
@@ -1173,6 +1175,8 @@ pub fn run() {
         }
         controls(h);
         let mut app = App {
+            record: None,
+            previous: None,
             history: Default::default(),
             back: None,
             restore: None,

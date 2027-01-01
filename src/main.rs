@@ -2,6 +2,7 @@
 
 mod collections;
 mod digest;
+mod memory;
 mod model;
 mod music;
 mod plan;
