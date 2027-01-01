@@ -224,6 +224,9 @@ impl Book {
             return Err("대표나 기준으로 쓸 하나만 고르세요.".into());
         }
         for k in keys {
+            if id == 69 && a.cover.as_ref() == Some(&k) {
+                continue;
+            }
             if id == 72 {
                 a.cover = Some(k.clone())
             } else if a.cover.as_ref() == Some(&k) {
@@ -297,7 +300,7 @@ pub fn render(
     let base = b.baseline.as_ref().filter(|s| s.scope == scope);
     if v.mode == 79 && (base.is_none() || !complete(report)) {
         return Err(
-            "같은 폴더 전체 검사가 필요해요. 완료 후 ‘여기까지 봤어요’로 기준을 정하세요.".into(),
+            "같은 폴더 전체 검사가 필요해요. 완료 후 ‘전체 확인’로 기준을 정하세요.".into(),
         );
     }
     let mut unique = BTreeSet::new();

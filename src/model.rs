@@ -131,6 +131,9 @@ impl Page {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub engine: PathBuf,
+    pub output: PathBuf,
+    pub ocr_page: Option<u16>,
     pub dictionary: Arc<crate::classify::Dictionary>,
     pub book: crate::collections::Book,
     pub acoustic: bool,
@@ -150,6 +153,19 @@ pub struct View {
 }
 
 pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
+    if matches!(v.mode, 124 | 125) {
+        let r = rows
+            .iter()
+            .find(|r| v.selected.contains(&r.path))
+            .ok_or("원본 미확인")?;
+        let note = crate::converter::convert(r, &v.engine, &v.output, v.ocr_page, &v.roots, c)?;
+        return Ok(Page {
+            rows,
+            summary: "새 사본 1개 · 상세 확인".into(),
+            note,
+            ..Default::default()
+        });
+    }
     if matches!(v.mode, 60 | 61 | 99) {
         return crate::visual::render(rows, v, c);
     }

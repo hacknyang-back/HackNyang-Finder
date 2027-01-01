@@ -2,6 +2,7 @@
 
 mod classify;
 mod collections;
+mod converter;
 mod digest;
 mod memory;
 mod model;

@@ -300,6 +300,11 @@ pub fn render(rows: Arc<Rows>, v: &View, c: &Control) -> Result<Page, String> {
     });
     Ok(p)
 }
+pub(crate) fn valid_copy(data: &[u8]) -> bool {
+    reader::unpack(data, false)
+        .is_ok_and(|m| m.info[0] <= 256 && m.info[1] <= 256 && m.info[3] > 0 && m.info[4] > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

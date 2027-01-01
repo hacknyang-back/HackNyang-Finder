@@ -115,6 +115,8 @@ impl App {
                     (120, "같은 뜻의 이름 찾기"),
                     (121, "동의어 편집 · 모음 이름 칸에 도커=Docker"),
                     (123, "공유 사본과 OCR 지원 상태"),
+                    (124, "공유용 JPEG 사본 만들기"),
+                    (125, "선택한 쪽 OCR 사본 만들기"),
                     (95, "현재 목록의 사진 날짜·유사 후보 분석"),
                     (99, "두 사진 축소본 나란히 비교"),
                     (100, "최근 분석 결과"),
@@ -135,6 +137,11 @@ impl App {
                     (63, "찾기와 모아 보기 전환"),
                 ] {
                     let show = match cmd {
+                        124 | 125 => {
+                            crate::converter::enabled()
+                                && selected_files.len() == 1
+                                && selected_files[0].role == Role::Target
+                        }
                         97 => selected_files.len() == 1 && some(&["md", "html", "htm"]),
                         122 => self
                             .j
@@ -369,6 +376,11 @@ impl App {
                 }
             }
             self.j.stop();
+            self.j.rows = Arc::default();
+            self.j.report = Default::default();
+            self.back = None;
+            self.restore = None;
+            self.v.selected.clear();
             self.due = None;
             self.busy = false;
             self.status(&format!(
@@ -380,12 +392,31 @@ impl App {
             return Ok(());
         }
         if id == 115 {
+            self.j.stop();
+            self.display(Arc::default());
+            self.due = None;
+            self.busy = false;
+            self.j.rows = Arc::default();
+            self.j.report = Default::default();
+            self.back = None;
+            self.restore = None;
             self.previous = None;
             self.record = None;
             self.v.book = Default::default();
             self.history = Default::default();
             self.refill();
-            self.open_list(10);
+            self.saved_roots.clear();
+            self.saved.clear();
+            self.v = View {
+                mode: 10,
+                col: -1,
+                ..Default::default()
+            };
+            set(h, 8, "");
+            set(h, 1, "");
+            set(h, 2, "");
+            set(h, 64, "");
+            self.status("이 창의 선택과 위치 기억을 해제했어요. 저장 기록은 그대로예요.");
             return Ok(());
         }
         let dir = location()?;

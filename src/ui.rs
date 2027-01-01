@@ -1029,6 +1029,22 @@ impl App {
                         self.status("그림 비교나 영상 비교를 먼저 하세요.")
                     }
                 }
+                124|125=>{
+                    if !crate::converter::enabled(){self.command(123,0);return}
+                    if self.busy||self.j.analysing||!self.j.done||!Arc::ptr_eq(&self.j.rows,&p.rows)||selected(h).len()!=1{return}
+                    let Some(file)=picked()else{return};
+                    let Some(parent)=choose(h)else{return};
+                    let mut v=self.v.clone();
+                    v.selected.clear();v.selected.insert(file.path.clone());v.mode=id;
+                    v.engine=PathBuf::from(get(h,2));v.output=PathBuf::from(parent);
+                    let action=if id==125{
+                        let Some(page)=get(h,64).to_string_lossy().parse::<u16>().ok().filter(|n|*n>0)else{self.status("모음 이름 칸에 OCR을 요청할 한 쪽의 번호를 적으세요.");return};
+                        v.ocr_page=Some(page);
+                        format!("{page}쪽 OCR 후보 · 텍스트 파일 저장")
+                    }else{"긴 변 2048 JPEG · 화질 손실 · 위치 제거 미확인".into()};
+                    let message=format!("{action}\r\n원본 {}\r\n결과 {} 아래 새 폴더\r\n원본은 유지하며 새 사본을 만들까요?",show(&file.path),show(&v.output));
+                    if MessageBoxW(h,wide(message).as_ptr(),w!("새 사본 확인"),MB_OKCANCEL|MB_DEFBUTTON2)==IDOK{self.j.analyse(v)}
+                }
                 95..=98 => {
                     if !self.j.done
                         || self.busy
