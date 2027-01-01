@@ -88,6 +88,12 @@ fn f05_interrupt_and_resume() {
         assert_eq!(status.code(), Some(if phase == "memory" { 81 } else { 82 }));
         let (mut r, m2) = load(&dir).unwrap();
         assert_eq!(m, m2);
+        assert!(!fs::read_dir(&dir).unwrap().any(|e| {
+            e.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pending-")
+        }));
         assert_eq!(r.desk.work.current().unwrap().name, "첫 서랍");
         let p = r.desk.pending.as_mut().unwrap();
         assert_eq!(p.output(true).exists(), phase == "done");
@@ -142,4 +148,125 @@ fn f07_switch_or_edit() {
     fs::write(root.join("교재\\1.txt"), "BAD").unwrap();
     assert!(run(&mut p, d.scope.as_ref().unwrap()).is_err());
     assert!(!p.output(true).exists())
+}
+
+#[test]
+#[ignore = "배포형 문서 자식 필요"]
+fn f21_f26_multiple_baselines_and_dismissal() {
+    crate::check::EVALUATING.set(true);
+    let (root, desk, _, mut v) = suite(0);
+    let folder = root.join("교재");
+    for (i, name) in ["기준", "배포"].iter().enumerate() {
+        fs::write(
+            folder.join(format!("{name}.md")),
+            format!("Linux permissions\nchmod 0644\nlisten 808{i}"),
+        )
+        .unwrap()
+    }
+    let (rows, rep) = collect(&v.roots);
+    let keys = rows
+        .iter()
+        .map(|r| Key::from(r.as_ref()))
+        .collect::<Vec<_>>();
+    let s = desk.scope.unwrap();
+    for i in 0..2 {
+        v.book.named(["강의", "실습"][i], None, &s, 66).unwrap();
+        v.book.mark(&s, keys.clone(), 69).unwrap();
+        v.book.mark(&s, vec![keys[i].clone()], 72).unwrap();
+    }
+    assert_ne!(v.book.albums[0].cover, v.book.albums[1].cover);
+    v.book.mark(&s, vec![keys[0].clone()], 72).unwrap();
+    assert_eq!(v.book.albums[0].cover, v.book.albums[1].cover);
+    let rows = Arc::new(rows);
+    v.mode = 96;
+    v.col = -1;
+    let count = |v: &View| {
+        crate::model::render(rows.clone(), &rep, v, &Default::default())
+            .unwrap()
+            .items
+            .iter()
+            .filter(|l| l.kind.contains("교재 후보"))
+            .count()
+    };
+    assert_eq!(count(&v), 2);
+    v.book.mark(&s, keys, 86).unwrap();
+    let dir = root.join("저장");
+    let record = Record::snapshot(s, &v.book, &rows, false).unwrap();
+    save(&dir, Some(&record), None).unwrap();
+    v.book = load(&dir).unwrap().0.book;
+    assert_eq!(count(&v), 0);
+    crate::check::EVALUATING.set(false);
+}
+#[test]
+fn f24_instructor_and_missing_links() {
+    let (root, mut d, _, v) = suite(0);
+    let base = root.join("교재");
+    fs::write(base.join("index.md"), "![그림](a.png)\n[교재](b.html)").unwrap();
+    fs::write(base.join("a.png"), b"1").unwrap();
+    fs::write(
+        base.join("b.html"),
+        "<a href='guide.txt'>더 보기</a><a href='https://invalid.invalid/'>주소</a>",
+    )
+    .unwrap();
+    fs::write(base.join("guide.txt"), "제외").unwrap();
+    let (rows, _) = collect(&v.roots);
+    let rows = Arc::new(rows);
+    let index = |name: &str| rows.iter().position(|r| r.name == name).unwrap();
+    d.work
+        .add(
+            rows.iter()
+                .map(|r| pick(r, "시연", &v.book).unwrap())
+                .collect(),
+        )
+        .unwrap();
+    let check =
+        |d: &Desk| prepare(d, &v, rows.clone(), None, true, false, &Default::default()).unwrap();
+    let guide = index("guide.txt");
+    Arc::make_mut(&mut d.work.edit().unwrap().items[guide]).teacher = true;
+    let review = check(&d);
+    assert_eq!(review.blocked, 2);
+    assert!(review.suggest.is_empty());
+    Arc::make_mut(&mut d.work.edit().unwrap().items[guide]).omit = true;
+    let review = check(&d);
+    assert_eq!(review.blocked, 1);
+    assert!(review.suggest.is_empty());
+    assert!(
+        review
+            .page
+            .items
+            .iter()
+            .any(|l| l.detail.contains("제외와 충돌"))
+    );
+    assert_eq!(
+        review.plan.parts.iter().map(|p| p.unknown).sum::<usize>(),
+        1
+    );
+}
+#[test]
+fn f05_changed_same_size_time_and_collision() {
+    let (root, d, rows, v) = suite(1);
+    let p = plan(&root, &d, rows, &v);
+    let scope = d.scope.as_ref().unwrap();
+    let mut t = p.clone();
+    let f = &mut t.parts[0];
+    Arc::make_mut(&mut f.pick).key.changed += 1;
+    assert!(run(&mut t, scope).is_err());
+    let mut t = p.clone();
+    t.parts[0].sha[0] ^= 1;
+    assert!(run(&mut t, scope).is_err());
+    assert!(!p.output(true).exists());
+    let mut t = p.clone();
+    let mut other = t.parts[0].clone();
+    other.rel = PathBuf::from(r"..\기존");
+    t.parts.push(other);
+    assert!(run(&mut t, scope).is_err());
+    assert!(!root.join("기존").exists());
+    let mut t = p.clone();
+    fs::create_dir(p.output(true)).unwrap();
+    fs::write(p.output(true).join("내 자료"), b"untouched").unwrap();
+    assert!(run(&mut t, scope).is_err());
+    assert_eq!(
+        fs::read(p.output(true).join("내 자료")).unwrap(),
+        b"untouched"
+    );
 }

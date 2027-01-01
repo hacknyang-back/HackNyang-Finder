@@ -280,8 +280,11 @@ fn copy_one(parent: &Path, src: &mut File, path: &Path, part: &Part, c: &Control
     }
     f.sync_all().map_err(err)?;
     mark(false)?;
-    content(&mut f, part, c, CHANGED)?;
-    publish(&f, path)
+    let result = content(&mut f, part, c, CHANGED).and_then(|_| publish(&f, path));
+    if result.is_err() {
+        let _ = mark(true);
+    }
+    result
 }
 impl Plan {
     fn verify_layout(&self, scope: &Scope) -> Result<Vec<File>> {
@@ -383,6 +386,8 @@ impl Plan {
             #[cfg(test)]
             interrupt(&(i + 1).to_string());
         }
+        let watch = Watch::start(&vec![(base.clone(), Role::Target)]);
+        require(!watch.failed(), TARGET)?;
         // 내보낼 집합을 다시 열어 내용과 각 교재의 직접 연결을 확인한다.
         check_tree(base, &allowed, c)?;
         for (i, p) in self.parts.iter().enumerate() {
@@ -396,12 +401,14 @@ impl Plan {
             )?;
             progress.store(self.parts.len() + i + 1, Ordering::Relaxed)
         }
-        self.verified = now();
         require(c.tick(0), "확정 전 취소")?;
         validated(scope)?;
+        require(!watch.changed(), TARGET)?;
+        drop(watch);
         if !complete {
             publish(&dir, &final_path)?
         }
+        self.verified = now();
         #[cfg(test)]
         interrupt("done");
         self.finished = now();
@@ -420,6 +427,11 @@ mod tests {
     use super::*;
     #[test]
     fn paths() {
+        assert!(
+            super::space(&crate::check::sandbox(), u64::MAX)
+                .unwrap_err()
+                .contains("여유 공간 부족")
+        );
         for p in [
             "CON.txt",
             "LPT².txt",

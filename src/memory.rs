@@ -467,22 +467,42 @@ pub fn save(dir: &Path, record: Option<&Record>, expected: Option<Meta>) -> Resu
                 .map_err(|_| IO)?
                 .as_nanos()
         ));
+        use std::os::windows::io::AsRawHandle;
         let mut f = OpenOptions::new()
-            .write(true)
+            .access_mode(GENERIC_WRITE | DELETE)
             .create_new(true)
             .share_mode(0)
             .open(&temp)
             .map_err(|_| IO)?;
+        let handle = f.as_raw_handle();
+        let pending = |delete| {
+            let flag = FILE_DISPOSITION_INFO { DeleteFile: delete };
+            if unsafe {
+                SetFileInformationByHandle(
+                    handle,
+                    FileDispositionInfo,
+                    (&flag as *const FILE_DISPOSITION_INFO).cast(),
+                    size_of::<FILE_DISPOSITION_INFO>() as _,
+                )
+            } == 0
+            {
+                Err(IO)
+            } else {
+                Ok(())
+            }
+        };
+        pending(true)?;
         f.write_all(&data)
             .and_then(|_| f.sync_all())
             .map_err(|_| IO)?;
-        drop(f);
         #[cfg(test)]
         if std::env::var_os("FINDER08_TEST_BREAK").as_deref()
             == Some(std::ffi::OsStr::new("memory"))
         {
             std::process::exit(81)
         }
+        pending(false)?;
+        drop(f);
         if unsafe {
             MoveFileExW(
                 wide(&temp).as_ptr(),
