@@ -43,7 +43,7 @@ fn plan(dir: &Path, d: &Desk, rows: Arc<Rows>, v: &View) -> Plan {
     )
     .unwrap();
     assert_eq!(result.blocked, 0);
-    let mut plan = result.plan;
+    let mut plan = Arc::unwrap_or_clone(result.plan);
     plan.begin(d.scope.as_ref().unwrap()).unwrap();
     plan
 }

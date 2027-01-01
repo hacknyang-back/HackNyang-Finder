@@ -11,6 +11,7 @@ use std::{
     thread,
 };
 enum Reply {
+    Audit(String),
     List(u64, Arc<Page>, bool),
     Add(u64, Result<(Work, usize, usize)>),
     Preview(u64, Result<Box<Review>>),
@@ -22,6 +23,8 @@ pub(super) struct Panel {
     past: VecDeque<Work>,
     future: Vec<Work>,
     pub open: bool,
+    reconnect: Option<(u128, Key)>,
+    auditing: bool,
     pub compare_loaded: bool,
     pub feedback: Option<Instant>,
     pub review: Option<Review>,
@@ -41,6 +44,7 @@ impl Panel {
     fn job(&mut self, scan: &Control) -> (mpsc::Sender<Reply>, Control) {
         let (tx, rx) = mpsc::channel();
         self.task = Some(rx);
+        self.auditing = false;
         self.ctrl = Control {
             quiet: scan.quiet.clone(),
             pause: scan.pause.clone(),
@@ -78,7 +82,7 @@ fn ask(h: HWND, msg: &str) -> bool {
         ) == IDOK
     }
 }
-fn menu(h: HWND, count: usize, all: usize, outside: usize) -> u16 {
+fn menu(h: HWND, count: usize, all: usize, outside: usize, desk: &Desk, connecting: bool) -> u16 {
     unsafe {
         let root = CreatePopupMenu();
         let item = |m, id, s: &str| AppendMenuW(m, MF_STRING, id, wide(s).as_ptr());
@@ -89,6 +93,32 @@ fn menu(h: HWND, count: usize, all: usize, outside: usize) -> u16 {
         );
         item(root, 132, &format!("선택 {count}개 담기\tCtrl+D"));
         item(root, 133, &format!("현재 결과 전체 담기 · {all}행"));
+        if connecting {
+            item(root, 171, "선택 파일로 다시 연결…");
+            item(root, 178, "다시 연결 취소");
+        }
+        item(root, 169, "이 서랍 즐겨찾기 전환");
+        let favorites = CreatePopupMenu();
+        let mut stars = 0;
+        for (n, d) in desk
+            .work
+            .drawers
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.favorite)
+        {
+            item(
+                favorites,
+                200 + n,
+                &format!("★ {} · {}개", d.name.replace('&', "&&"), d.items.len()),
+            );
+            stars += 1;
+        }
+        if stars > 0 {
+            AppendMenuW(root, MF_POPUP, favorites as usize, w!("즐겨찾는 서랍 열기"));
+        } else {
+            DestroyMenu(favorites);
+        }
         let group = |name: &str, actions: &[(usize, &str)]| {
             let m = CreatePopupMenu();
             for &(id, s) in actions {
@@ -105,6 +135,7 @@ fn menu(h: HWND, count: usize, all: usize, outside: usize) -> u16 {
                 (140, "이번 판 제외 전환"),
                 (141, "강사용 표시 전환"),
                 (142, "선택을 현재 파일로 다시 확인"),
+                (170, "누락 또는 교체된 파일 다시 연결…"),
                 (165, "선택을 다른 서랍에 담기"),
                 (136, "새 이름으로 서랍 복제"),
                 (143, "서랍 비우기"),
@@ -122,6 +153,8 @@ fn menu(h: HWND, count: usize, all: usize, outside: usize) -> u16 {
             ],
         );
         item(root, 155, "지난 판과 비교 · 연결 제안 받기");
+        item(root, 172, "번호로 이전 판과 비교 · 이름 칸에 판 번호");
+        item(root, 174, "학생용 최종 검수 목록");
         item(root, 148, "확인한 참조 제안 담기");
         item(root, 160, "최근 준비 결과 열기");
         group(
@@ -131,7 +164,8 @@ fn menu(h: HWND, count: usize, all: usize, outside: usize) -> u16 {
                 (147, "일반 사본 준비"),
                 (149, "이 창에서만 내보내기"),
                 (161, "재개 기록을 저장하고 내보내기"),
-                (150, "중단된 판 확인 후 이어가기"),
+                (150, "실패·중단된 판 재시도 · 검증 후 이어가기"),
+                (173, "내보낸 폴더 다시 검수 · 이름 칸에 판 번호 또는 공란"),
                 (154, "중단 계획 해제"),
                 (151, "작업 이력"),
                 (152, "지난 판 다시 만들기"),
@@ -161,7 +195,11 @@ impl App {
     pub(super) fn drawer_label(&self) {
         let work = &self.drawer.data.work;
         let n = work.current().map_or(0, |d| d.items.len());
-        let label = format!("작업 서랍 {n} ▾");
+        let label = if self.drawer.reconnect.is_some() {
+            "다시 연결 ▾".into()
+        } else {
+            format!("작업 서랍 {n} ▾")
+        };
         set(
             self.h,
             119,
@@ -176,7 +214,17 @@ impl App {
                 let combo = ctl(self.h, 164);
                 SendMessageW(combo, CB_RESETCONTENT, 0, 0);
                 for d in &work.drawers {
-                    SendMessageW(combo, CB_ADDSTRING, 0, wide(&d.name).as_ptr() as _);
+                    SendMessageW(
+                        combo,
+                        CB_ADDSTRING,
+                        0,
+                        wide(if d.favorite {
+                            format!("★ {}", d.name)
+                        } else {
+                            d.name.clone()
+                        })
+                        .as_ptr() as _,
+                    );
                 }
                 SendMessageW(combo, CB_SETCURSEL, work.active, 0);
             }
@@ -231,6 +279,11 @@ impl App {
             }
         };
         if self.j.rows.len() <= 4096
+            && desk
+                .work
+                .current()
+                .ok()
+                .is_none_or(|d| d.items.len() <= 4096)
             && desk.editions.iter().map(|e| e.parts.len()).sum::<usize>() <= 4096
         {
             self.panel(build(desk), editing);
@@ -306,6 +359,13 @@ impl App {
                     ),
                 });
             }
+            page.note = format!(
+                "{}{} · {}개\r\n{}\r\n서랍 도구 → 구성과 순서에서 누락을 다시 연결할 수 있어요.",
+                if d.favorite { "★ " } else { "" },
+                d.name,
+                d.items.len(),
+                page.note
+            );
             page.summary = format!(
                 "{}개 담음 · 제외 {skip}개 · 재확인 {missing}개 · {}",
                 page.len(),
@@ -442,22 +502,43 @@ impl App {
     pub(super) fn drawer_action(&mut self, id: u16, page: &Arc<Page>) -> Result<()> {
         let h = self.h;
         let input = get(h, 168).to_string_lossy().trim().to_owned();
-        let selected = if id == 133 { vec![] } else { selected(h) };
+        let selected = if matches!(id,119|132|137..=142|157..=159|165|170|171) {
+            selected(h)
+        } else {
+            vec![]
+        };
         if id == 119 {
-            let visible = (0..page.len())
-                .filter_map(|n| {
-                    page.line(n)
-                        .and_then(|l| page.file(&l))
-                        .map(|r| r.path.as_os_str())
+            let outside = if self
+                .drawer
+                .data
+                .work
+                .current()
+                .is_ok_and(|d| !d.items.is_empty())
+            {
+                let visible = (0..page.len())
+                    .filter_map(|n| {
+                        page.line(n)
+                            .and_then(|l| page.file(&l))
+                            .map(|r| r.path.as_os_str())
+                    })
+                    .collect::<HashSet<_>>();
+                self.drawer.data.work.current().map_or(0, |d| {
+                    d.items
+                        .iter()
+                        .filter(|p| !visible.contains(p.key.path.as_os_str()))
+                        .count()
                 })
-                .collect::<HashSet<_>>();
-            let outside = self.drawer.data.work.current().map_or(0, |d| {
-                d.items
-                    .iter()
-                    .filter(|p| !visible.contains(p.key.path.as_os_str()))
-                    .count()
-            });
-            let choice = menu(h, selected.len(), page.len(), outside);
+            } else {
+                0
+            };
+            let choice = menu(
+                h,
+                selected.len(),
+                page.len(),
+                outside,
+                &self.drawer.data,
+                self.drawer.reconnect.is_some(),
+            );
             if choice != 0 {
                 self.command(choice, 0)
             }
@@ -560,6 +641,175 @@ impl App {
             Ok(picked)
         };
         match id {
+            169 => {
+                self.drawer.edit(&scope, |w| {
+                    let d = w.edit()?;
+                    d.favorite = !d.favorite;
+                    Ok(())
+                })?;
+            }
+            200..=327 => {
+                let i = usize::from(id - 200);
+                if !w.drawers.get(i).is_some_and(|d| d.favorite) {
+                    return Err("즐겨찾기를 다시 여세요.".into());
+                }
+                self.drawer.data.work.active = i;
+                set(h, 168, "");
+                self.drawer.review = None;
+            }
+            170 => {
+                if !self
+                    .drawer
+                    .editing
+                    .as_ref()
+                    .is_some_and(|a| Arc::ptr_eq(a, page))
+                    || selected.len() != 1
+                {
+                    return Err("서랍에서 다시 연결할 한 행을 고르세요.".into());
+                }
+                let d = w.current()?;
+                let i = selected[0];
+                let old = &d.items[i].key;
+                if page
+                    .file(&page.items[i])
+                    .is_some_and(|r| Key::from(r) == *old)
+                {
+                    return Err("현재 원본이 확인돼요. 변경됐다면 다시 검사하세요.".into());
+                }
+                self.drawer.reconnect = Some((d.uid, old.clone()));
+                self.fold_drawer();
+                self.open_list(10);
+                unsafe {
+                    SetFocus(ctl(h, 1));
+                }
+                return Ok(());
+            }
+            178 => {
+                self.drawer.reconnect = None;
+                self.drawer_label();
+                self.status("다시 연결 취소 · 서랍 유지");
+                return Ok(());
+            }
+            171 => {
+                let (uid, old) = self
+                    .drawer
+                    .reconnect
+                    .as_ref()
+                    .ok_or("서랍에서 다시 연결할 항목을 먼저 고르세요.")?;
+                if selected.len() != 1 {
+                    return Err("새 원본 하나만 고르세요.".into());
+                }
+                let list = keys()?;
+                let new = &list[0];
+                if !ask(
+                    h,
+                    &format!(
+                        "‘{}’에서 한 항목을 다시 연결할까요?\r\n이전 · {} · {}\r\n선택 · {} · {}\r\n내용 일치는 미확인이에요. 제외와 강사용 표시는 유지돼요. 교재 링크는 고치지 않아요. 다시 준비해 확인하세요.",
+                        w.current()?.name,
+                        show(&old.path),
+                        unit(old.size),
+                        show(&new.key.path),
+                        unit(new.key.size)
+                    ),
+                ) {
+                    return Ok(());
+                }
+                let (uid, old) = (*uid, old.clone());
+                self.drawer.edit(&scope, |w| w.reconnect(uid, &old, new))?;
+                self.drawer.reconnect = None;
+            }
+            173 => {
+                let plan = desk.edition(&input)?.clone();
+                if !ask(
+                    h,
+                    &format!(
+                        "{}판의 사본을 다시 읽어 목록과 내용·직접 참조를 확인할까요?\r\n{}\r\n원본 파일은 열지 않으며 사본도 변경하지 않아요.",
+                        plan.number,
+                        show(&plan.output(true))
+                    ),
+                ) {
+                    return Ok(());
+                }
+                let (tx, c) = self.drawer.job(&self.j.scan);
+                let progress = self.drawer.progress.clone();
+                self.drawer.total = plan.parts.len();
+                self.drawer.auditing = true;
+                let gate = self.j.gate.clone();
+                thread::spawn(move || {
+                    background();
+                    let result = gate
+                        .lock()
+                        .map_err(|_| "작업 중단".to_string())
+                        .and_then(|_g| plan.audit(&scope, &c, &progress));
+                    let msg = match result {
+                        Ok(()) => {
+                            format!("사본 재검수 일치 · {} · 실제 열람 미확인", plan.summary())
+                        }
+                        Err(e) => format!(
+                            "재검수 중단 · {} {}판 · {e} · 사본 유지",
+                            plan.name, plan.number
+                        ),
+                    };
+                    let _ = tx.send(Reply::Audit(msg));
+                });
+                self.status("사본 재검수 중 · 파일을 실행하지 않아요.");
+                return Ok(());
+            }
+            174 => {
+                let r = self
+                    .drawer
+                    .review
+                    .as_ref()
+                    .filter(|r| r.plan.student)
+                    .ok_or("학생용으로 먼저 준비하세요.")?;
+                let plan = r.plan.clone();
+                let blocked = r.blocked;
+                let generation = self.j.view_id;
+                self.drawer.total = 0;
+                let (tx, c) = self.drawer.job(&self.j.scan);
+                thread::spawn(move || {
+                    background();
+                    let mut p = Page {
+                        summary: format!(
+                            "학생용 최종 검수 · {} · 해결할 항목 {}",
+                            plan.summary(),
+                            blocked
+                        ),
+                        note: format!(
+                            "{}\r\n{WARNING}\r\n내보내기 전 최근 준비 결과를 다시 여세요.",
+                            plan.checklist()
+                        ),
+                        ..Default::default()
+                    };
+                    for part in &plan.parts {
+                        if c.stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let note = attention(part);
+                        p.items.push(Line {
+                            title: show(&part.rel),
+                            size: part.pick.key.size,
+                            kind: if note.is_empty() {
+                                "포함 예정"
+                            } else {
+                                "직접 검수"
+                            }
+                            .into(),
+                            detail: format!(
+                                "{}\r\n{note}\r\n직접 참조 {}개 · 미확인 {}개\r\n{WARNING}",
+                                show(&part.rel),
+                                part.links.len(),
+                                part.unknown
+                            ),
+                            ..Default::default()
+                        });
+                    }
+                    p.items.sort_by_key(|l| l.kind != "직접 검수");
+                    let _ = tx.send(Reply::List(generation, Arc::new(p), false));
+                });
+                self.status("검수 목록을 만드는 중이에요.");
+                return Ok(());
+            }
             131 => {
                 self.list_drawer();
                 return Ok(());
@@ -702,17 +952,23 @@ impl App {
                 }
                 d.review = None
             }
-            146 | 147 | 152 | 155 => {
-                let parent = (id != 155).then(|| PathBuf::from(get(h, 2)));
-                let student = if id == 155 {
-                    desk.last().is_none_or(|p| p.student)
+            146 | 147 | 152 | 155 | 172 => {
+                let parent = (!matches!(id, 155 | 172)).then(|| PathBuf::from(get(h, 2)));
+                let mut data = desk.clone();
+                let mut against = None;
+                if id == 172 {
+                    let target = desk.edition(&input)?.clone();
+                    against = Some(target.number);
+                    data.editions = vec![target];
+                }
+                let student = if matches!(id, 155 | 172) {
+                    data.last().is_none_or(|p| p.student)
                 } else if id == 152 {
                     desk.last().ok_or("지난 판이 없어요.")?.student
                 } else {
                     id != 147
                 };
-                let (data, view, rows, gate, generation) = (
-                    desk.clone(),
+                let (view, rows, gate, generation) = (
                     self.v.clone(),
                     self.j.rows.clone(),
                     self.j.gate.clone(),
@@ -727,7 +983,19 @@ impl App {
                         .lock()
                         .map_err(|_| "분석 중단".into())
                         .and_then(|_g| prepare(&data, &view, rows, parent, student, id == 152, &c));
-                    let _ = tx.send(Reply::Preview(generation, result.map(Box::new)));
+                    let result = result.map(|mut r| {
+                        if let Some(number) = against
+                            && let Some(p) = Arc::get_mut(&mut r.page)
+                        {
+                            p.summary = format!("{number}판과 현재 서랍 비교 · 해결할 항목 {} · 제안 {}개 · 현재 {}개",r.blocked,r.suggest.len(),r.plan.parts.len());
+                            p.note = format!(
+                                "{number}판 기준 · 비교 전용 · 새 판은 다시 준비하세요.\r\n{}",
+                                p.note
+                            );
+                        }
+                        Box::new(r)
+                    });
+                    let _ = tx.send(Reply::Preview(generation, result));
                 });
                 self.status("판본 준비 중 · 사본을 만들지 않아요.");
                 return Ok(());
@@ -834,6 +1102,7 @@ impl App {
                     return Err("서랍을 고르세요.".into());
                 }
                 self.drawer.data.work.active = a;
+                set(h, 168, "");
                 self.drawer.review = None;
             }
             166 => {
@@ -966,7 +1235,7 @@ impl App {
             if local(&PathBuf::from(get(self.h, 2))).ok().as_ref() != Some(&review.plan.parent) {
                 return Err("목적지가 바뀌었어요. 다시 준비하세요.".into());
             }
-            &review.plan
+            review.plan.as_ref()
         };
         if plan.student {
             let teachers = self
@@ -991,6 +1260,33 @@ impl App {
                 return Err("강사용 표시가 있어요. 계획을 해제하고 다시 준비하세요.".into());
             }
         }
+        if resume && plan.student {
+            let draft = self
+                .drawer
+                .data
+                .work
+                .drawers
+                .iter()
+                .find(|d| d.uid == plan.uid)
+                .ok_or("원래 서랍을 찾을 수 없어요. 새로 준비하세요.")?;
+            let included = draft
+                .items
+                .iter()
+                .filter(|p| !p.omit)
+                .map(|p| (&p.key.path, &p.key))
+                .collect::<HashMap<_, _>>();
+            if included.len() != plan.parts.len()
+                || plan
+                    .parts
+                    .iter()
+                    .any(|p| included.get(&p.pick.key.path).copied() != Some(&p.pick.key))
+            {
+                return Err(
+                    "중단 후 학생용 포함 목록이 달라졌어요. 계획을 해제하고 다시 준비하세요."
+                        .into(),
+                );
+            }
+        }
         let persist = id == 161 || resume && self.record.is_some();
         let policy = if persist {
             "모음·서랍·판본·대상 경로와 재개 기록을 이 PC에 보호 저장해요. 기존 이름 목록은 유지해요. 저장 기록 지우기 전까지 남아요."
@@ -1004,9 +1300,12 @@ impl App {
                 plan.summary(),
                 show(&plan.output(true)),
                 if plan.student {
-                    "학생용 · 표시와 참조를 확인하세요."
+                    format!(
+                        "학생용 · 제외·누락과 직접 검수할 자료를 확인했나요?\r\n{}",
+                        plan.checklist()
+                    )
                 } else {
-                    "일반 사본 · 강사용 포함 가능"
+                    "일반 사본 · 강사용 포함 가능".to_owned()
                 },
                 if resume {
                     "검증 후 재개"
@@ -1092,7 +1391,7 @@ impl App {
                 }
                 Err(e) => {
                     let s = format!(
-                        "중단 · {}개 대조 · {e} · 작업 이력을 확인하세요.",
+                        "중단 · {}개 대조 · {e} · 판본과 내보내기 → 실패·중단된 판 재시도",
                         plan.checked
                     );
                     if plan.stage_id.is_some() {
@@ -1118,7 +1417,9 @@ impl App {
                 if progress && !self.busy {
                     let n = self.drawer.progress.load(Ordering::Relaxed);
                     let total = self.drawer.total;
-                    let phase = if total == 0 {
+                    let phase = if self.drawer.auditing {
+                        "사본 재검수"
+                    } else if total == 0 {
                         "목록·판본 준비"
                     } else if n < total {
                         "복사·내용 대조"
@@ -1132,7 +1433,11 @@ impl App {
                         } else {
                             "서랍 작업"
                         },
-                        total * 2,
+                        if self.drawer.auditing {
+                            total
+                        } else {
+                            total * 2
+                        },
                         unit(self.drawer.ctrl.bytes.load(Ordering::Relaxed))
                     ))
                 }
@@ -1146,6 +1451,13 @@ impl App {
         };
         self.drawer.task = None;
         match reply {
+            Reply::Audit(msg) => {
+                self.drawer.data.event(msg.clone());
+                if self.drawer.open {
+                    self.history_page()
+                }
+                self.status(&msg);
+            }
             Reply::Add(id, result) => {
                 if id != self.j.id || self.drawer.ctrl.stop.load(Ordering::Relaxed) {
                     self.status("담기 취소");

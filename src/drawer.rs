@@ -326,7 +326,7 @@ pub fn references(path: &Path, f: &mut std::fs::File, len: u64) -> Result<(Vec<P
     crate::docs::lesson::links(&ext, &b)
 }
 pub struct Review {
-    pub plan: Plan,
+    pub plan: Arc<Plan>,
     pub page: Arc<Page>,
     pub blocked: usize,
     pub suggest: Vec<Arc<Pick>>,
@@ -385,6 +385,9 @@ pub fn attention(p: &Part) -> String {
     }
     if matches!(ext.as_str(), "zip" | "7z" | "rar" | "gz" | "tar") {
         notes.push("압축 내부 미확인")
+    }
+    if ext == "css" {
+        notes.push("스타일시트 내부 참조 미확인")
     }
     let name = show(&p.rel).to_lowercase();
     if ["해설", "풀이", "solution", "정답"]
@@ -688,7 +691,7 @@ pub fn prepare(
         format_args!("{}\r\n{}", page.summary, plan.checklist())
     );
     Ok(Review {
-        plan,
+        plan: Arc::new(plan),
         page: Arc::new(page),
         blocked,
         suggest: suggestions,

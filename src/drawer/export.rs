@@ -39,8 +39,9 @@ fn legal(p: &Path) -> bool {
                         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
                     )
                     && !["COM", "LPT"].iter().any(|prefix| {
-                        base.strip_prefix(prefix)
-                            .is_some_and(|s| s.chars().next().is_some_and(|c| c.is_numeric()))
+                        base.strip_prefix(prefix).is_some_and(|s| {
+                            s.chars().count() == 1 && s.chars().all(char::is_numeric)
+                        })
                     })
             })
     })

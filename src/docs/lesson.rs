@@ -261,8 +261,11 @@ fn target(raw: &str) -> Result<PathBuf, &'static str> {
                 device.as_str(),
                 "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
             )
-            || device.starts_with("COM")
-            || device.starts_with("LPT")
+            || ["COM", "LPT"].iter().any(|prefix| {
+                device
+                    .strip_prefix(prefix)
+                    .is_some_and(|n| n.chars().count() == 1 && n.chars().all(char::is_numeric))
+            })
         {
             return Err(SKIP);
         }
@@ -421,6 +424,13 @@ mod tests {
             "a\\..\\b",
         ] {
             assert!(target(s).is_err(), "{s}")
+        }
+        assert_eq!(
+            target("common/company.jpg").unwrap(),
+            PathBuf::from("common").join("company.jpg")
+        );
+        for bad in ["COM1.txt", "LPT².jpg"] {
+            assert!(target(bad).is_err());
         }
         assert!(html("<base href='.'><img src='local'>").is_err());
     }

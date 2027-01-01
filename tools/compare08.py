@@ -10,11 +10,11 @@ def index(*versions):
             version=(i+j)%len(versions)
             p = subprocess.run([sys.executable, 'tools/metrics.py', versions[version]],
                                capture_output=True, check=True, encoding='utf8')
-            print(('07','08','서랍')[version], i+1, p.stdout, flush=True)
+            print(('07','08','서랍','완성')[version], i+1, p.stdout, flush=True)
             elapsed = re.search(r'all 96 p50=(\d+) ', p.stdout)
             assert elapsed and '1 passed' in p.stdout
             samples[version].append(int(elapsed.group(1))/1000)
-    for version,x in zip(('07','08','서랍'), samples):
+    for version,x in zip(('07','08','서랍','완성'), samples):
         stats(version+' 10만 건 96회 전체 중앙값 ms',x)
 
 def background(exe):

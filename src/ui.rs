@@ -29,6 +29,7 @@ use windows_sys::{
 };
 
 thread_local! {
+    static COMPOSING:std::cell::Cell<HWND>=const{std::cell::Cell::new(null_mut())};
     static PAGE: RefCell<Arc<Page>> = RefCell::default();
     static QUEUE: RefCell<Vec<(u16, i32)>> = const { RefCell::new(vec![]) };
 }
@@ -55,6 +56,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             }
             WM_DESTROY => PostQuitMessage(0),
             WM_SIZE if IsWindowVisible(h) != 0 && w != SIZE_MINIMIZED as usize => post(h, 90, 0),
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+                post(h, 91, 0);
+                return DefWindowProcW(h, msg, w, l);
+            }
             WM_DPICHANGED => {
                 let r = &*(l as *const RECT);
                 MoveWindow(h, r.left, r.top, r.right - r.left, r.bottom - r.top, 1);
@@ -204,6 +209,9 @@ fn selected(h: HWND) -> Vec<usize> {
 }
 
 fn composing(h: HWND) -> bool {
+    if !h.is_null() && COMPOSING.with(|slot| slot.get() == h) {
+        return true;
+    }
     use windows_sys::Win32::UI::Input::Ime::*;
     unsafe {
         let ctx = ImmGetContext(h);
@@ -224,8 +232,20 @@ unsafe extern "system" fn on_edit(
     _: usize,
     _: usize,
 ) -> isize {
+    if matches!(
+        m,
+        WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_NCDESTROY
+    ) {
+        COMPOSING.with(|slot| {
+            slot.set(if m == WM_IME_STARTCOMPOSITION {
+                h
+            } else {
+                null_mut()
+            })
+        });
+    }
     let result = unsafe { DefSubclassProc(h, m, w, l) };
-    if matches!(m, WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION) {
+    if matches!(m, WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION) && unsafe { GetDlgCtrlID(h) } == 1 {
         post(unsafe { GetParent(h) }, 1, 0);
     }
     result
@@ -389,12 +409,15 @@ fn create_controls(h: HWND, extra: Option<HFONT>) {
             }
         }
         if extra.is_some() {
+            for id in [36, 64, 168] {
+                SetWindowSubclass(ctl(h, id), Some(on_edit), 1, 0);
+            }
             SendMessageW(ctl(h, 36), EM_SETCUEBANNER, 1, w!("목표 1GiB") as _);
             SendMessageW(
                 ctl(h, 168),
                 EM_SETCUEBANNER,
                 1,
-                w!("서랍 이름 · 날짜 · 행사") as _,
+                w!("이름 · 날짜 · 행사 · 판 번호") as _,
             );
             SendMessageW(ctl(h, 64), EM_SETCUEBANNER, 1, w!("모음 이름 입력") as _);
             return;
@@ -431,7 +454,9 @@ fn create_controls(h: HWND, extra: Option<HFONT>) {
             1,
             w!("폴더를 고른 뒤 범위에 추가하세요") as _,
         );
-        SetWindowSubclass(ctl(h, 1), Some(on_edit), 1, 0);
+        for id in [1, 2] {
+            SetWindowSubclass(ctl(h, id), Some(on_edit), 1, 0);
+        }
         DragAcceptFiles(h, 1);
     }
 }
@@ -682,6 +707,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
             place(3, w - 147, 54, 131, 34);
             let a = (w - 32) / 6;
             place(164, 16, 96, 2 * a - 6, 300);
+            SendMessageW(ctl(h, 164), CB_SETDROPPEDWIDTH, scale(w - 40) as usize, 0);
             place(168, 16 + 2 * a, 96, 2 * a - 6, 34);
             place(134, 16 + 4 * a, 96, a - 5, 34);
             place(135, 16 + 5 * a, 96, a, 34);
@@ -829,7 +855,9 @@ impl App {
     fn command(&mut self, id: u16, arg: i32) {
         unsafe {
             let h = self.h;
-            if matches!(id,4|15|29|30|45|63..=89|111..=119|131..=168) && ctl(h, 64).is_null() {
+            if matches!(id,4|15|29|30|45|63..=89|111..=119|131..=174|178|200..=327)
+                && ctl(h, 64).is_null()
+            {
                 create_controls(h, Some(self.fonts[0]));
             }
             let p = PAGE.with_borrow(Arc::clone);
@@ -840,7 +868,10 @@ impl App {
                     .and_then(|l| p.file(&l))
             };
             if self.drawer.running()
-                && matches!(id, 4 | 15 | 19 | 29 | 30 | 39 | 45 | 111..=116 | 127 | 128)
+                && matches!(
+                    id,
+                    4 | 15 | 19 | 29 | 30 | 39 | 45 | 111..=116 | 127 | 128 | 175 | 176
+                )
             {
                 self.status("서랍 작업을 마치거나 취소한 뒤 범위와 기록을 바꾸세요.");
                 return;
@@ -849,7 +880,7 @@ impl App {
                 self.fold_drawer();
             }
             match id {
-                119|131..=168=>{
+                119|131..=174|178|200..=327=>{
                     if let Err(e)=self.drawer_action(id,&p){self.status(&e)}
                 }
                 1 => {
@@ -1251,7 +1282,7 @@ impl App {
                 Ok(())=>self.open_list(68),Err(e)=>self.status(&e)
                 }
                 }
-                123=>self.status("승인한 변환냥 CLI가 없어 공유 사본과 OCR은 꺼져 있어요. 사진 분석으로 GPS 태그 여부만 확인할 수 있어요."),
+                123=>self.status("변환냥 미승인 · 변환과 OCR은 꺼져 있어요. 일반 사본의 GPS·개인정보는 제거되지 않아요."),
                 126=>{
                     if !self.j.done||self.busy{return}
                     self.j.cancel_tile();grid::reset(h,!grid::active());
@@ -1276,7 +1307,7 @@ impl App {
                         self.status(&e)
                     }
                 }
-                63..=89 | 111..=116 |127..=129 => {
+                63..=89 | 111..=116 |127..=129 |175..=177 => {
                     if let Err(e) = self.collection(id, &p) {
                         self.status(&e)
                     }
@@ -1532,7 +1563,7 @@ pub fn run() {
             0,
             wc.lpszClassName,
             wide(format!(
-                "검색냥 08 개발판  ·  파일 찾기와 가상 모음   {}",
+                "검색냥 08 시험판  ·  파일 찾기와 작업 서랍   {}",
                 env!("CARGO_PKG_VERSION")
             ))
             .as_ptr(),
@@ -1613,6 +1644,17 @@ pub fn run() {
             } else if msg.message == WM_KEYDOWN && !composing(msg.hwnd) {
                 let ctrl = GetKeyState(VK_CONTROL as _) < 0;
                 match msg.wParam {
+                    73 if ctrl => {
+                        app.command(
+                            if GetKeyState(VK_SHIFT as _) < 0 {
+                                177
+                            } else {
+                                175
+                            },
+                            0,
+                        );
+                        continue;
+                    }
                     68 if ctrl => {
                         app.command(
                             if GetKeyState(VK_SHIFT as _) < 0 {
@@ -1835,5 +1877,53 @@ fn f32_home_and_albums() {
         for f in fonts {
             DeleteObject(f);
         }
+    }
+}
+
+#[test]
+fn ime_private_window() {
+    use windows_sys::Win32::UI::Input::Ime::*;
+    unsafe {
+        let h = CreateWindowExW(
+            0,
+            w!("STATIC"),
+            w!("한글 조합 점검"),
+            WS_POPUP,
+            0,
+            0,
+            900,
+            680,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!h.is_null());
+        controls(h);
+        for id in [1, 2, 64, 168] {
+            let edit = ctl(h, id);
+            SendMessageW(edit, WM_IME_STARTCOMPOSITION, 0, 0);
+            assert!(composing(edit));
+            SendMessageW(edit, WM_IME_ENDCOMPOSITION, 0, 0);
+            assert!(!composing(edit));
+        }
+        let edit = ctl(h, 168);
+        let ctx = ImmCreateContext();
+        if !ctx.is_null() {
+            let previous = ImmAssociateContext(edit, ctx);
+            let s = wide("한");
+            let real = ImmIsIME(GetKeyboardLayout(0)) != 0
+                && ImmSetCompositionStringW(ctx, SCS_SETSTR, s.as_ptr().cast(), 2, null(), 0) != 0
+                && ImmGetCompositionStringW(ctx, GCS_COMPSTR, null_mut(), 0) > 0;
+            if real {
+                assert!(composing(edit));
+            }
+            println!("격리 조합 문자열을 실제 입력기가 수락함 {real}");
+            ImmAssociateContext(edit, previous);
+            ImmDestroyContext(ctx);
+        } else {
+            println!("격리 입력 문맥 생성 불가");
+        }
+        DestroyWindow(h);
     }
 }

@@ -34,8 +34,8 @@ def stats(label,x):
     print(label,'n',len(x),'first median max',x[0],statistics.median(x),max(x),
           'p95',sorted(x)[math.ceil(len(x)*.95)-1] if len(x)>=200 else '-',flush=True)
 
-def compare(old,new,previous=None):
-    versions=[("07",old)]+([("08",previous)] if previous else [])+[("서랍",new)]
+def compare(old,new,previous=None,drawer=None):
+    versions=[("07",old)]+([("08",previous)] if previous else [])+([("서랍",drawer),("완성",new)] if drawer else [("서랍",new)])
     paths=[x for _,x in versions]
     root=make()
     before=snapshot(root)
@@ -327,7 +327,7 @@ if __name__=='__main__':
     os.environ['FINDER_EVIDENCE_ROOT']='lab/results/08'
     exe=Path('target/release/HackNyangFinder.exe').resolve()
     if sys.argv[1]=='compare':
-        compare(Path(sys.argv[2]).resolve(),exe,Path(sys.argv[3]).resolve() if len(sys.argv)>3 else None)
+        compare(Path(sys.argv[2]).resolve(),exe,Path(sys.argv[3]).resolve() if len(sys.argv)>3 else None,Path(sys.argv[4]).resolve() if len(sys.argv)>4 else None)
     elif sys.argv[1]=='quick':
         endurance(exe,0)
     elif sys.argv[1] in ['hour','hour32']:

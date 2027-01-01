@@ -109,6 +109,9 @@ impl App {
                 };
                 for (cmd, label) in [
                     (132, "작업 서랍에 담기  Ctrl+D"),
+                    (175, "즐겨찾기 추가  Ctrl+I"),
+                    (176, "즐겨찾기에서 빼기"),
+                    (177, "즐겨찾기 보기  Ctrl+Shift+I"),
                     (131, "작업 서랍 열기  Ctrl+Shift+D"),
                     (119, "서랍 도구와 달력"),
                     (96, "현재 목록의 교재 본문으로 관련본 찾기"),
@@ -262,7 +265,13 @@ impl App {
                 }
                 return Ok(());
             }
-            69..=72 | 80 | 81 | 86 | 127 | 128 => {
+            177 => {
+                self.fold_drawer();
+                set(h, 1, "태그:즐겨찾기");
+                self.open_list(10);
+                return Ok(());
+            }
+            69..=72 | 80 | 81 | 86 | 127 | 128 | 175 | 176 => {
                 if self.busy || !Arc::ptr_eq(&p.rows, &self.j.rows) {
                     return Err("목록이 바뀌었어요. 다시 선택하세요.".into());
                 }
@@ -275,12 +284,25 @@ impl App {
                     return Err("민감한 경로는 모음에서 제외합니다.".into());
                 }
                 self.history.apply(&mut self.v.book, |b| {
-                    if id >= 127 {
+                    if matches!(id, 175 | 176) {
+                        b.tag(s.keys.clone(), "즐겨찾기", id == 175)
+                    } else if id >= 127 {
                         b.tag(s.keys.clone(), &name, id == 127)
                     } else {
                         b.mark(&scope, s.keys.clone(), id)
                     }
                 })?;
+                if matches!(id, 175 | 176) {
+                    self.status(if id == 175 {
+                        "즐겨찾기에 추가했어요. Ctrl+Shift+I로 확인하세요."
+                    } else {
+                        "즐겨찾기에서 뺐어요. 원본은 유지돼요."
+                    });
+                    if self.v.text.contains("즐겨찾기") && self.v.mode == 10 {
+                        self.refresh()
+                    }
+                    return Ok(());
+                }
                 if id >= 127 && !matches!(next, 68 | 78 | 79 | 83..=85) {
                     next = 83;
                 }
@@ -451,6 +473,10 @@ impl App {
             set(h, 1, "");
             set(h, 2, "");
             set(h, 64, "");
+            set(h, 168, "");
+            unsafe {
+                SendMessageW(ctl(h, 164), CB_RESETCONTENT, 0, 0);
+            }
             self.status("이 창의 선택과 위치 기억을 해제했어요. 저장 기록은 그대로예요.");
             return Ok(());
         }
