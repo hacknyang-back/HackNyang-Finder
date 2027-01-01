@@ -18,7 +18,7 @@ windows-sys = {version="=0.61.2", features=[
 "Win32_System_SystemInformation","Win32_System_Diagnostics_ToolHelp","Win32_UI_Controls_Dialogs"
 ]}
 serde_json = "=1.0.158"
-serde = { version = "=1.0.230", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive","rc"] }
 
 [profile.release]
 opt-level = 2

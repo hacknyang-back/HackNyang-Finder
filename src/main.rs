@@ -4,6 +4,7 @@ mod classify;
 mod collections;
 mod converter;
 mod digest;
+mod drawer;
 mod memory;
 mod model;
 mod music;

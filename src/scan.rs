@@ -66,7 +66,18 @@ pub fn local(p: &Path) -> io::Result<PathBuf> {
     Ok(out.into())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Ord, PartialOrd)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    Default,
+    Ord,
+    PartialOrd,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum Role {
     #[default]
     Target,

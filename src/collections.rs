@@ -11,7 +11,7 @@ use std::{
 };
 
 pub const LIMIT: usize = 4096;
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Key {
     pub path: PathBuf,
     pub id: Id,
@@ -35,7 +35,7 @@ impl From<&Entry> for Key {
         }
     }
 }
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Debug)]
 pub struct Scope {
     pub roots: Roots,
     pub ids: Vec<(PathBuf, Id)>,

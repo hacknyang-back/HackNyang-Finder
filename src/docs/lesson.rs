@@ -273,6 +273,23 @@ fn target(raw: &str) -> Result<PathBuf, &'static str> {
     }
     Ok(result)
 }
+// 직접 연결만 반환한다. 외부 주소나 쿼리는 기록에 넣지 않는다.
+pub(crate) fn links(ext: &str, bytes: &[u8]) -> Result<(Vec<PathBuf>, usize), String> {
+    let s = decode(bytes)?;
+    let parsed = if ext == "md" { markdown(&s) } else { html(&s) }?;
+    let mut links = vec![];
+    let mut unknown = parsed.unknown;
+    for raw in parsed.links {
+        match target(&raw) {
+            Ok(p) => links.push(p),
+            Err(EXT) => unknown += 1,
+            Err(_) => {
+                return Err("절대·상위·불명확한 참조가 있어요. 교재를 확인하거나 빼세요.".into());
+            }
+        }
+    }
+    Ok((links, unknown))
+}
 pub fn check(
     p: &mut Page,
     ids: &[usize],

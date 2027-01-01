@@ -157,6 +157,7 @@ impl Reader<'_> {
     }
 }
 pub struct Record {
+    pub desk: crate::drawer::Desk,
     pub scope: Scope,
     pub book: Book,
     pub list: Option<Baseline>,
@@ -200,11 +201,12 @@ impl Record {
         Ok(Self {
             scope,
             book: b,
+            desk: Default::default(),
             list,
         })
     }
     fn pack(&self) -> Result<Vec<u8>> {
-        let mut w = Writer(b"FINDER08\x02".to_vec());
+        let mut w = Writer(b"FINDER08\x03".to_vec());
         w.n(self.scope.roots.len() as _);
         for (p, r) in &self.scope.roots {
             w.path(p)?;
@@ -256,13 +258,20 @@ impl Record {
                 w.n(0)
             }
         }
+        self.desk.check(&self.scope)?;
+        serde_json::to_writer(&mut w.0, &self.desk).map_err(|_| BAD)?;
         if w.0.len() > MAX {
             return Err(BAD);
         }
         Ok(w.0)
     }
     fn unpack(data: &[u8]) -> Result<Self> {
-        let mut r = Reader(data.strip_prefix(b"FINDER08\x02").ok_or(BAD)?);
+        let modern = data.starts_with(b"FINDER08\x03");
+        let mut r = Reader(if modern {
+            &data[9..]
+        } else {
+            data.strip_prefix(b"FINDER08\x02").ok_or(BAD)?
+        });
         let mut scope = Scope::default();
         for _ in 0..r.count(64)? {
             scope.roots.push((r.path()?, r.role()?))
@@ -318,10 +327,20 @@ impl Record {
         };
         book.baseline = read_list()?.map(Arc::new);
         let list = read_list()?;
-        if !r.0.is_empty() {
+        let desk: crate::drawer::Desk = if modern {
+            serde_json::from_slice(r.0).map_err(|_| BAD)?
+        } else if r.0.is_empty() {
+            Default::default()
+        } else {
             return Err(BAD);
-        }
-        Ok(Self { scope, book, list })
+        };
+        desk.check(&scope)?;
+        Ok(Self {
+            scope,
+            book,
+            list,
+            desk,
+        })
     }
 }
 pub fn location() -> Result<PathBuf> {
@@ -458,6 +477,12 @@ pub fn save(dir: &Path, record: Option<&Record>, expected: Option<Meta>) -> Resu
             .and_then(|_| f.sync_all())
             .map_err(|_| IO)?;
         drop(f);
+        #[cfg(test)]
+        if std::env::var_os("FINDER08_TEST_BREAK").as_deref()
+            == Some(std::ffi::OsStr::new("memory"))
+        {
+            std::process::exit(81)
+        }
         if unsafe {
             MoveFileExW(
                 wide(&temp).as_ptr(),
