@@ -25,3 +25,8 @@ if __name__ == '__main__':
     pairs=[line.split('\t') for line in Path(sys.argv[1]).read_text(encoding='utf8').splitlines()]
     for mode in (True,False):
         score(pairs,mode)
+
+    print('독립 화면끼리 잘못 연결한 쌍',sum(a.endswith(('-other.jpg','-blank.jpg','-screen.jpg')) and
+          b.endswith(('-other.jpg','-blank.jpg','-screen.jpg')) for a,b in pairs))
+    for suffix in ['copy','next','turn','edit']:
+        print('원본과 연결된 변형',suffix,sum(tuple(sorted((a,b)))==tuple(sorted((a.split('-')[0]+'-a.jpg',a.split('-')[0]+'-'+suffix+'.jpg'))) for a,b in pairs),'/ 100')

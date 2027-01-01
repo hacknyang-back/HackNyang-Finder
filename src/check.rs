@@ -312,7 +312,7 @@ fn accuracy08() {
         println!("{} · {:?}", p.summary, start.elapsed());
         for pair in p
             .items
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .take_while(|p| p[0].kind.starts_with("후보 ") || p[0].kind.starts_with("교재 후보 "))
         {
             assert_eq!(pair[0].kind, pair[1].kind);

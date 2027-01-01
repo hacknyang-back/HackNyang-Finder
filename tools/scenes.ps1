@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Join-Path (Resolve-Path lab) ("scenes-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $root | Out-Null
-$seed = if ($Final) { 118000 } else { 12000 }
+$seed = if ($Final) { 162000 } else { 12000 }
 $rng = [Random]::new($seed)
 $jpg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq image/jpeg
 function Save-Scene($b,$name,[long]$quality=90) {
@@ -46,7 +46,7 @@ foreach($n in 1..100) {
     } finally { $check.Dispose() }
     $g.DrawString("terminal 10.24.0.$n",[Drawing.SystemFonts]::DefaultFont,[Drawing.Brushes]::White,10,12)
     Save-Scene $b "$n-screen"
-    $g.FillRectangle([Drawing.Brushes]::Orange,50,60,$n,40)
+    $g.FillRectangle([Drawing.Brushes]::Orange,50,60,$n,45)
     Save-Scene $b "$n-other"
     $g.Dispose()
     $b.Dispose()
