@@ -131,6 +131,7 @@ impl Page {
 
 #[derive(Default, Clone)]
 pub struct View {
+    pub dictionary: Arc<crate::classify::Dictionary>,
     pub book: crate::collections::Book,
     pub acoustic: bool,
     pub mode: u16,
@@ -157,6 +158,14 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
     }
     if (48..=50).contains(&v.mode) {
         return crate::docs::render(rows, report, v, c);
+    }
+    if v.mode == 120 {
+        let mut page = Page {
+            rows,
+            ..Default::default()
+        };
+        v.dictionary.search(&mut page, &v.text, c)?;
+        return Ok(page);
     }
     let q = Query::parse(&v.text)?;
     let mut found = vec![];
@@ -191,6 +200,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
         68 | 78 | 79 | 83..=85 => crate::collections::render(&mut p, v, report, &found, c)?,
         96 => crate::docs::related::find(&mut p, &found, v, c)?,
         97 => crate::docs::lesson::check(&mut p, &found, &resolved(&v.roots), report, c)?,
+        98 => crate::classify::inspect(&mut p, &found, c)?,
         95 => crate::visual::analyse(&mut p, &found, v, c)?,
         11 => crate::space::capacity(&mut p, v, &found),
         13 | 31 | 42 => crate::plan::build(&mut p, v, &found, report, c)?,

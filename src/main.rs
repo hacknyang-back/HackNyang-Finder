@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod classify;
 mod collections;
 mod digest;
 mod memory;

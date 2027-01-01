@@ -295,7 +295,7 @@ fn controls(h: HWND) {
             (79, "지난번 이후"),
             (80, "검토 끝"),
             (81, "나중에"),
-            (82, "여기까지 봤어요"),
+            (82, "전체 확인"),
             (83, "종류별 보기"),
             (84, "사진"),
             (85, "교재"),
@@ -303,6 +303,9 @@ fn controls(h: HWND) {
             (87, "도구 더보기"),
             (88, "조건 바꾸기"),
             (89, "뒤로"),
+            (117, "파일 도구"),
+            (118, "선택 작업"),
+            (119, "같은 파일을 여러 모음에 넣어도 복사되지 않아요."),
         ] {
             let (class, style, ex) = match id {
                 65 => (
@@ -321,7 +324,7 @@ fn controls(h: HWND) {
                     LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS,
                     WS_EX_CLIENTEDGE,
                 ),
-                6 | 7 | 25..=28 | 43 => (w!("STATIC"), 0, 0),
+                6 | 7 | 25..=28 | 43 | 119 => (w!("STATIC"), 0, 0),
                 _ => (w!("BUTTON"), 0, 0),
             };
             CreateWindowExW(
@@ -418,7 +421,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
                     w!("맑은 고딕"),
                 );
             }
-            for id in 1..=89 {
+            for id in (1..=89).chain(117..=119) {
                 let a = ctl(h, id);
                 if !a.is_null() {
                     SendMessageW(a, WM_SETFONT, fonts[usize::from(id == 6)] as _, 1);
@@ -473,7 +476,11 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
         pos(26, w - right, 145, right - 12, 28);
         pos(9, w - right, 176, right - 14, b - 341);
         pos(5, left + 14, 265, w - left - right - 24, b - 429);
-        let albums = get(h, 63) == "파일 도구";
+        let albums = get(h, 63) == "찾기로";
+        let simple = !albums && get(h, 117) == "파일 도구";
+        for id in 117..=119 {
+            ShowWindow(ctl(h, id), SW_HIDE);
+        }
         for id in 64..=89 {
             ShowWindow(ctl(h, id), SW_HIDE);
         }
@@ -546,14 +553,51 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
             pos(10, left + 14, 140, 108, 38);
             pos(11, left + 126, 140, 222, 38);
             pos(12, left + 352, 140, 133, 38);
-            for (i, id) in [15, 16, 17, 18, 19].into_iter().enumerate() {
-                pos(id, 14, b - 302 + 33 * i as i32, left - 8, 31);
-            }
+
             let span = (w - 28) / 8;
             for (i, id) in [20, 21, 39, 38, 40, 42, 46, 47].into_iter().enumerate() {
                 pos(id, 14 + span * i as i32, b - 91, span - 4, 35);
             }
             pos(43, 14 + 4 * bw, b - 158, bw, 21);
+        }
+        for (i, id) in [15, 16, 17, 18, 19].into_iter().enumerate() {
+            pos(id, 14, b - 302 + 33 * i as i32, left - 8, 31);
+        }
+        if !albums {
+            for id in [44, 45] {
+                ShowWindow(ctl(h, id), SW_HIDE);
+            }
+            if header > 0 {
+                pos(117, 16 + 3 * (w - 28) / 6, 8, (w - 28) / 3 - 4, 34)
+            } else {
+                pos(117, w - 404, 8, 256, 34)
+            }
+        }
+        if simple {
+            for id in [
+                11, 12, 13, 20, 21, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 46, 47, 49,
+                50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+            ] {
+                ShowWindow(ctl(h, id), SW_HIDE);
+            }
+            let x = left + 14;
+            let avail = w - right - 12 - x;
+            pos(10, x, 140, 110, 36);
+            pos(48, x + 114, 140, 176, 36);
+            pos(118, x + 294, 140, avail - 414, 36);
+            pos(52, x + avail - 116, 140, 112, 36);
+            pos(5, x, 186, avail, b - 247);
+            pos(9, w - right, 176, right - 14, b - 237);
+            pos(119, 14, b - 124, left - 8, 68);
+            if header > 0 {
+                place(6, 16, 8, w - 32, 38);
+                pos(44, 16, 8, (w - 28) / 4 - 4, 34);
+                pos(45, 16 + (w - 28) / 4, 8, (w - 28) / 4 - 4, 34)
+            } else {
+                pos(6, 16, 10, w - 688, 38);
+                pos(44, w - 668, 8, 124, 34);
+                pos(45, w - 540, 8, 132, 34)
+            }
         }
         pos(63, 14, 140, left - 8, 34);
         pos(25, 16, 0, 0, 0);
@@ -652,6 +696,7 @@ impl App {
         let label = match self.v.mode {
             99 => "축소 비교".into(),
             95 => "사진 후보".into(),
+            120 => "동의어 찾기".into(),
             _ => get(self.h, self.v.mode).to_string_lossy().into_owned(),
         };
         set(self.h, 6, &format!("검색냥   /   {label}"));
@@ -984,7 +1029,7 @@ impl App {
                         self.status("그림 비교나 영상 비교를 먼저 하세요.")
                     }
                 }
-                95..=97 => {
+                95..=98 => {
                     if !self.j.done
                         || self.busy
                         || self.j.analysing
@@ -1033,6 +1078,39 @@ impl App {
                         self.display(result)
                     } else {
                         self.status("최근 분석 결과가 없어요.")
+                    }
+                }
+                120=>{self.remember(&p);self.open_list(120)}
+                121=>{
+                let input=get(h,64);
+                match Arc::make_mut(&mut self.v.dictionary).replace(&input.to_string_lossy()){
+                Ok(())=>{set(h,64,"");self.status("이번 창에서 사용할 동의어를 바꿨어요.")},
+                Err(e)=>self.status(&e)}
+                }
+                122=>{
+                let Some(page)=self.j.recent.as_ref().filter(|p|p.items.first().is_some_and(|l|l.kind=="교재"))else{self.status("먼저 교재 연결을 점검하세요.");return};
+                let keys=page.items.iter().filter_map(|l|page.file(l)).map(crate::collections::Key::from).collect();
+                let scope=crate::collections::Scope::new(&self.v.roots,&self.j.report);
+                match self.history.apply(&mut self.v.book,|b|b.mark(&scope,keys,69)){
+                Ok(())=>self.open_list(68),Err(e)=>self.status(&e)
+                }
+                }
+                123=>self.status("승인한 변환냥 CLI가 없어 공유 사본과 OCR은 꺼져 있어요. 사진 분석으로 GPS 태그 여부만 확인할 수 있어요."),
+                117 => {
+                    set(
+                        h,
+                        117,
+                        if get(h, 117) == "파일 도구" {
+                            "간단히 보기"
+                        } else {
+                            "파일 도구"
+                        },
+                    );
+                    layout(h, self.big, &mut self.fonts, false)
+                }
+                118 => {
+                    if let Err(e) = self.collection(87, &p) {
+                        self.status(&e)
                     }
                 }
                 63..=89 | 111..=116 => {
@@ -1389,6 +1467,7 @@ fn p03_dpi_layout() {
                 );
                 assert!(!h.is_null());
                 controls(h);
+                set(h, 117, "간단히 보기");
                 for big in [false, true] {
                     layout_at(h, big, &mut fonts, true, dpi);
                     // 컨트롤끼리 겹치지 않아도 제목이 줄바꿈되어 잘릴 수 있다.
@@ -1421,7 +1500,7 @@ fn p03_dpi_layout() {
                     SelectObject(dc, old);
                     ReleaseDC(title, dc);
                     let mut rects = vec![];
-                    for id in 1..=89 {
+                    for id in (1..=89).chain(117..=119) {
                         let a = ctl(h, id);
                         if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
                             continue;
@@ -1448,6 +1527,72 @@ fn p03_dpi_layout() {
                         dpi * 100 / 96,
                         rects.len()
                     );
+                }
+                DestroyWindow(h);
+            }
+        }
+        for f in fonts {
+            DeleteObject(f);
+        }
+    }
+}
+
+#[test]
+fn f32_home_and_albums() {
+    unsafe {
+        InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
+            dwICC: ICC_LISTVIEW_CLASSES,
+        });
+        let mut fonts = [null_mut(); 2];
+        for dpi in [96, 120, 144, 168, 192, 240] {
+            for (x, y) in [(870, 630), (1121, 730), (1366, 768), (1920, 1080)] {
+                let (width, height) = (x * dpi / 96, y * dpi / 96);
+                let h = CreateWindowExW(
+                    0,
+                    w!("STATIC"),
+                    w!("모음 배치"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    width,
+                    height,
+                    null_mut(),
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+                assert!(!h.is_null());
+                controls(h);
+                for title in ["모아 보기", "찾기로"] {
+                    set(h, 63, title);
+                    for big in [false, true] {
+                        layout_at(h, big, &mut fonts, true, dpi);
+                        let mut all = vec![];
+                        for id in (1..=89).chain(117..=119) {
+                            let a = ctl(h, id);
+                            if a.is_null() || GetWindowLongW(a, GWL_STYLE) as u32 & WS_VISIBLE == 0
+                            {
+                                continue;
+                            }
+                            let mut r = RECT::default();
+                            GetWindowRect(a, &mut r);
+                            assert!(
+                                r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height,
+                                "{title} {id} {dpi} {x}"
+                            );
+                            for (n, prev) in &all {
+                                assert_eq!(
+                                    IntersectRect(&mut RECT::default(), prev, &r),
+                                    0,
+                                    "{title} {id} {n} {dpi} {x}"
+                                )
+                            }
+                            all.push((id, r))
+                        }
+                        assert!(all.iter().any(|(id, _)| *id == 5));
+                        assert!(all.iter().any(|(id, _)| *id == 63));
+                    }
                 }
                 DestroyWindow(h);
             }

@@ -71,7 +71,7 @@ impl App {
             SendMessageW(combo, CB_SETCURSEL, b.active, 0);
         }
     }
-    fn open_list(&mut self, mode: u16) {
+    pub(super) fn open_list(&mut self, mode: u16) {
         self.v.mode = mode;
         self.v.col = -1;
         self.v.selected.clear();
@@ -85,16 +85,8 @@ impl App {
             return self.memory(id);
         }
         if id == 63 {
-            let open = get(h, 63) != "파일 도구";
-            set(
-                h,
-                63,
-                if open {
-                    "파일 도구"
-                } else {
-                    "모아 보기"
-                },
-            );
+            let open = get(h, 63) != "찾기로";
+            set(h, 63, if open { "찾기로" } else { "모아 보기" });
             layout(h, self.big, &mut self.fonts, false);
             if open {
                 self.status("같은 파일을 여러 모음에 넣어도 복사되지 않아요. 이름을 입력하고 고정 또는 자동을 고르세요.")
@@ -104,9 +96,25 @@ impl App {
         if id == 87 {
             unsafe {
                 let menu = CreatePopupMenu();
+                let ids = selected(h);
+                let selected_files: Vec<_> = ids
+                    .iter()
+                    .filter_map(|&n| p.line(n).and_then(|l| p.file(&l)))
+                    .collect();
+                let some = |extensions: &[&str]| {
+                    selected_files.is_empty()
+                        || selected_files
+                            .iter()
+                            .any(|r| extensions.contains(&r.ext.as_str()))
+                };
                 for (cmd, label) in [
                     (96, "현재 목록의 교재 본문으로 관련본 찾기"),
                     (97, "선택한 교재 연결 점검"),
+                    (122, "교재와 확인한 파일을 현재 모음에 넣기"),
+                    (98, "다운로드 확장자와 머리글 확인"),
+                    (120, "같은 뜻의 이름 찾기"),
+                    (121, "동의어 편집 · 모음 이름 칸에 도커=Docker"),
+                    (123, "공유 사본과 OCR 지원 상태"),
                     (95, "현재 목록의 사진 날짜·유사 후보 분석"),
                     (99, "두 사진 축소본 나란히 비교"),
                     (100, "최근 분석 결과"),
@@ -124,12 +132,50 @@ impl App {
                     (114, "마지막 확인 목록 · 읽기 전용"),
                     (115, "이 창의 기억 해제"),
                     (116, "저장 기록 지우기"),
-                    (63, "파일 도구로 전환"),
+                    (63, "찾기와 모아 보기 전환"),
                 ] {
-                    AppendMenuW(menu, MF_STRING, cmd, wide(label).as_ptr());
+                    let show = match cmd {
+                        97 => selected_files.len() == 1 && some(&["md", "html", "htm"]),
+                        122 => self
+                            .j
+                            .recent
+                            .as_ref()
+                            .is_some_and(|p| p.items.first().is_some_and(|l| l.kind == "교재")),
+                        20 => !selected_files.is_empty(),
+                        121 => IsWindowVisible(ctl(h, 64)) != 0,
+                        62 => p.gallery.is_some(),
+                        95 => some(&["jpg", "png", "jpeg", "heic", "webp"]),
+                        96 => some(&["pdf", "docx", "hwpx", "hwp", "txt", "md", "html"]),
+                        49 | 53 | 60 | 61 | 99 => {
+                            let n = if ids.is_empty() { p.len() } else { ids.len() };
+                            n == 2
+                                && match cmd {
+                                    53 => some(&["mp3"]),
+                                    61 => some(&["mp4"]),
+                                    60 | 99 => some(&["jpg", "jpeg", "png"]),
+                                    _ => some(&[
+                                        "txt", "md", "htm", "html", "hwpx", "hwp", "docx", "pdf",
+                                    ]),
+                                }
+                        }
+                        _ => true,
+                    };
+                    if show {
+                        AppendMenuW(menu, MF_STRING, cmd, wide(label).as_ptr());
+                    }
                 }
                 let mut r = RECT::default();
-                GetWindowRect(ctl(h, 87), &mut r);
+                GetWindowRect(
+                    ctl(
+                        h,
+                        if IsWindowVisible(ctl(h, 87)) != 0 {
+                            87
+                        } else {
+                            118
+                        },
+                    ),
+                    &mut r,
+                );
                 let cmd = TrackPopupMenu(
                     menu,
                     TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
