@@ -44,6 +44,8 @@ enum Term {
     Ext(Vec<String>),
     Size(char, u64),
     Since(u64),
+    Tag(String),
+    Status(String),
     Glob(Vec<String>),
 }
 
@@ -100,6 +102,15 @@ impl Query {
                         }
                         Term::Ext(ex)
                     }
+                    "태그" | "tag" => Term::Tag(v.into()),
+                    "분류"
+                        if matches!(
+                            v,
+                            "검토끝" | "미검토" | "캡처" | "사진" | "교재" | "미분류" | "보호"
+                        ) =>
+                    {
+                        Term::Status(v.into())
+                    }
                     "path" => Term::Path(v.into()),
                     "size" => {
                         let op = v.chars().next().unwrap();
@@ -132,7 +143,15 @@ impl Query {
         }
         Ok(q)
     }
+    #[cfg(test)]
     pub fn matches(&self, r: &Entry) -> bool {
+        static EMPTY: std::sync::OnceLock<crate::collections::Book> = std::sync::OnceLock::new();
+        self.with_book(r, EMPTY.get_or_init(Default::default))
+    }
+    pub fn with_book(&self, r: &Entry, book: &crate::collections::Book) -> bool {
+        use crate::collections::{Key, kind};
+        let key = std::cell::OnceCell::new();
+        let key = || key.get_or_init(|| Key::from(r));
         self.0.iter().all(|(neg, t)| {
             *neg != match t {
                 Term::Name(w, cho) => {
@@ -142,6 +161,19 @@ impl Query {
                         r.name.contains(w)
                     }
                 }
+                Term::Tag(t) => {
+                    !r.sensitive() && book.tags.get(key()).is_some_and(|tags| tags.contains(t))
+                }
+                Term::Status(s) => match s.as_str() {
+                    "검토끝" => book.reviewed.contains(key()),
+                    "미검토" => !book.reviewed.contains(key()),
+                    "캡처" => kind(r) == "화면 캡처 후보",
+                    "사진" => matches!(kind(r), "사진 후보" | "화면 캡처 후보"),
+                    "교재" => kind(r) == "교재 후보",
+                    "보호" => r.role == crate::scan::Role::Protect,
+                    "미분류" => !book.tags.contains_key(key()),
+                    _ => false,
+                },
                 Term::Ext(xs) => xs.contains(&r.ext),
                 Term::Path(w) => r.key.contains(w),
                 Term::Size(op, n) => match op {

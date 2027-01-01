@@ -191,7 +191,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
         if i % 2048 == 0 && !c.tick(0) {
             return Err("취소".into());
         }
-        if !q.matches(r) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
+        if !q.with_book(r, &v.book) || (!v.selected.is_empty() && !v.selected.contains(&r.path)) {
             continue;
         }
         if !needle.is_empty() {
@@ -211,7 +211,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
         ..Default::default()
     };
     p.summary = format!("결과 {}개", found.len());
-    p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
+    p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일\r\n태그:여행 분류:미검토".into();
     match v.mode {
         68 | 78 | 79 | 83..=85 => crate::collections::render(&mut p, v, report, &found, c)?,
         96 => crate::docs::related::find(&mut p, &found, v, c)?,
@@ -264,6 +264,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
 }
 
 pub enum Event {
+    Offline,
     Tile(usize, Option<Vec<u32>>),
     Analysis(u64, Result<Arc<Page>, String>),
     Progress(usize, String),
@@ -443,7 +444,7 @@ impl Jobs {
         // 취소된 자식의 정리는 워커가 맡는다. 창 스레드는 느린 I/O를 기다리지 않는다.
         self.workers.clear();
     }
-    pub fn start(&mut self, roots: Roots) {
+    pub fn start(&mut self, roots: Roots, mut expected: Report) {
         self.stop();
         self.rows = Arc::default();
         self.report = Report::default();
@@ -454,6 +455,14 @@ impl Jobs {
         let (c, id, tx) = (self.scan.clone(), self.id, self.tx.clone());
         let window = self.window;
         self.schedule(1, move || {
+            expected
+                .ids
+                .retain(|(p, _)| roots.iter().any(|(root, r)| root == p && *r != Role::Skip));
+            if roots.iter().any(|(p, _)| local(p).is_err()) || !expected.valid() {
+                let _ = tx.send((id, Event::Offline));
+                wake(window);
+                return;
+            }
             let roots = resolved(&roots);
             let watch = Watch::start(&roots);
             let mut rows = vec![];
@@ -502,9 +511,14 @@ impl Jobs {
     pub fn refresh(&mut self, v: View) {
         self.filter.cancel();
         self.view_id += 1;
+        let quick = matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty();
         self.filter = Control {
-            quiet: self.scan.quiet.clone(),
-            pause: if matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty() {
+            quiet: if quick {
+                Default::default()
+            } else {
+                self.scan.quiet.clone()
+            },
+            pause: if quick {
                 Default::default()
             } else {
                 self.scan.pause.clone()
@@ -521,7 +535,6 @@ impl Jobs {
         );
         let window = self.window;
         self.schedule(0, move || {
-            let quick = matches!(v.mode, 10 | 68 | 78 | 79 | 83..=85) && v.content.is_empty();
             let _guard = if quick { None } else { gate.lock().ok() };
             if !quick && _guard.is_none() {
                 return;

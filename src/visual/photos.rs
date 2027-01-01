@@ -427,6 +427,41 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "별도 최적화 빌드에서 32000개 특징 검색, 원본 해독은 제외"]
+    fn feature_scale08() {
+        let mut seed = 5813267_u64;
+        let mut index = Index::default();
+        let started = std::time::Instant::now();
+        let mut pairs = 0;
+        let mut hits = 0;
+        let mut original = Print([0; 64]);
+        for i in 0..32000 {
+            let item = if i % 20 == 19 {
+                original.rotated()
+            } else {
+                original = Print(std::array::from_fn(|_| {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    (seed >> 56) as u8
+                }));
+                original.clone()
+            };
+            let found = index.add(i, item);
+            pairs += found.len();
+            if i % 20 == 19 && found.contains(&(0, i - 1)) {
+                hits += 1
+            }
+        }
+        println!(
+            "32000 특징 · {}회 대조 · {pairs}쌍 · 회전 {hits}/1600 · 상한 초과 {} · {:?}",
+            index.checked,
+            index.overflow,
+            started.elapsed()
+        );
+        assert_eq!(index.prints.len(), 32000);
+        assert_eq!(pairs, hits);
+        assert!(hits > 0 && index.overflow > 0);
+    }
+    #[test]
     fn f13_f16() {
         let mut x = Index::default();
         let mut screen = Print([0; 64]);

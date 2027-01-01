@@ -57,7 +57,7 @@ pub struct Album {
     pub cover: Option<Key>,
 }
 impl Album {
-    fn reason(&self, r: &Entry, k: &Key, q: &[Query]) -> Option<String> {
+    fn reason(&self, r: &Entry, k: &Key, q: &[Query], book: &Book) -> Option<String> {
         if let Some(&yes) = self.picks.get(k) {
             return yes.then(|| {
                 if self.cover.as_ref() == Some(k) {
@@ -71,7 +71,7 @@ impl Album {
         let hits = q
             .iter()
             .zip(rule.split(" | "))
-            .filter_map(|(query, s)| query.matches(r).then_some(s))
+            .filter_map(|(query, s)| query.with_book(r, book).then_some(s))
             .collect::<Vec<_>>();
         (!hits.is_empty()).then(|| format!("조건 일치 · {}", hits.join(" / ")))
     }
@@ -96,6 +96,7 @@ pub struct Baseline {
 }
 #[derive(Default, Clone)]
 pub struct Book {
+    pub tags: Arc<BTreeMap<Key, BTreeSet<String>>>,
     pub albums: Vec<Arc<Album>>,
     pub active: usize,
     pub reviewed: Arc<BTreeSet<Key>>,
@@ -117,6 +118,7 @@ impl History {
         action(&mut next)?;
         if next.albums.len() > 128
             || next.albums.iter().map(|a| a.picks.len()).sum::<usize>()
+                + next.tags.values().map(BTreeSet::len).sum::<usize>()
                 + next.reviewed.len()
                 + next.dismissed.len() * 2
                 > LIMIT
@@ -147,6 +149,31 @@ impl History {
     }
 }
 impl Book {
+    pub fn tag(&mut self, keys: Vec<Key>, name: &str, add: bool) -> Result<(), String> {
+        let t = fold(name.trim());
+        if t.is_empty()
+            || t.chars().count() > 32
+            || t.chars()
+                .any(|c| c.is_whitespace() || matches!(c, '"' | '|' | ':') || c.is_control())
+        {
+            return Err("모음 이름 칸에 공백 없는 태그를 32자까지 입력하세요.".into());
+        }
+        if keys.is_empty() || keys.len() > LIMIT {
+            return Err("파일 1~4096개를 선택하세요.".into());
+        }
+        let map = Arc::make_mut(&mut self.tags);
+        for k in keys {
+            if add {
+                map.entry(k).or_default().insert(t.clone());
+            } else if let Some(tags) = map.get_mut(&k) {
+                tags.remove(&t);
+                if tags.is_empty() {
+                    map.remove(&k);
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn current(&self) -> Result<&Album, String> {
         self.albums
             .get(self.active)
@@ -311,12 +338,15 @@ pub fn render(
     if let Some(old) = base.filter(|_| v.mode == 79) {
         ids.extend(old.files.values().map(|k| (k.id, k.born)))
     }
-    for &i in found {
-        if !c.tick(0) {
+    for (pos, &i) in found.iter().enumerate() {
+        if pos % 512 == 0 && !c.tick(0) {
             return Err("취소".into());
         }
         let r = &p.rows[i];
         if r.sensitive() {
+            if v.mode == 79 {
+                seen.insert(r.path.clone());
+            }
             blocked += 1;
             continue;
         }
@@ -326,7 +356,7 @@ pub fn render(
         let why = match v.mode {
             68 => {
                 let a = album.unwrap();
-                let Some(reason) = a.reason(r, &key, &q) else {
+                let Some(reason) = a.reason(r, &key, &q, b) else {
                     continue;
                 };
                 cover |= a.cover.as_ref() == Some(&key);
@@ -351,6 +381,12 @@ pub fn render(
             85 if !label.starts_with("교재") => continue,
             _ => label.into(),
         };
+        let tags = b
+            .tags
+            .get(&key)
+            .map(|ts| format!(" · #{}", ts.iter().cloned().collect::<Vec<_>>().join(" #")))
+            .unwrap_or_default();
+        let why = why + &tags;
         unique.insert(r.meta.id);
         p.items.push(Line{index:Some(i),size:r.meta.size,kind:if reviewed{format!("검토 끝 · {why}")}else{why.clone()},
  detail:format!("왜 여기 있나요?\r\n{why}\r\n{label} · 이름과 확장자 기준\r\n모음에서 빼거나 조건대로 돌릴 수 있어요. 원본은 그대로예요."),..Default::default()})
@@ -409,6 +445,31 @@ mod tests {
         )
     }
     #[test]
+    fn f09_f26_filters() {
+        let mut b = Book::default();
+        let mut r = entry();
+        let k = Key::from(&r);
+        for t in ["소장", "Docker"] {
+            b.tag(vec![k.clone()], t, true).unwrap();
+        }
+        let q = Query::parse("ㄷㅋ ext:pdf 태그:소장 tag:docker -분류:검토끝 분류:교재").unwrap();
+        assert!(q.with_book(&r, &b));
+        b.mark(&Scope::default(), vec![k.clone()], 80).unwrap();
+        assert!(!q.with_book(&r, &b));
+        b.tag(vec![k], "소장", false).unwrap();
+        assert!(
+            Query::parse("-태그:소장 태그:docker")
+                .unwrap()
+                .with_book(&r, &b)
+        );
+        r.meta.changed += 1;
+        assert!(
+            Query::parse("분류:미분류 분류:미검토")
+                .unwrap()
+                .with_book(&r, &b)
+        );
+    }
+    #[test]
     fn f01_f02_membership() {
         let mut b = Book::default();
         let mut h = History::default();
@@ -420,7 +481,7 @@ mod tests {
         b.named("교재", Some("ext:pdf ㄷㅋ | docker".into()), &s, 67)
             .unwrap();
         let q = parse(b.current().unwrap().rule.as_deref()).unwrap();
-        let visible = |b: &Book| b.current().unwrap().reason(&r, &k, &q).is_some();
+        let visible = |b: &Book| b.current().unwrap().reason(&r, &k, &q, b).is_some();
         assert!(visible(&b));
         h.apply(&mut b, |b| b.mark(&s, vec![k.clone()], 70))
             .unwrap();
@@ -449,7 +510,7 @@ mod tests {
         assert!(
             b.current()
                 .unwrap()
-                .reason(&r, &Key::from(&r), &[])
+                .reason(&r, &Key::from(&r), &[], &b)
                 .is_none()
         );
         s.ids.push(("C:\\".into(), (123, [1; 16])));

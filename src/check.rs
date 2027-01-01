@@ -393,3 +393,21 @@ fn f08_cancel_full_channel() {
     j.close();
     assert!(start.elapsed().as_millis() < 250);
 }
+
+#[test]
+fn f07_reused_root_before_scan() {
+    use crate::model::*;
+    let root = local(&sandbox()).unwrap();
+    fs::write(root.join("재연결.txt"), "hello").unwrap();
+    let roots = vec![(root, Role::Target)];
+    let (_, mut rep) = collect(&roots);
+    rep.ids[0].1.0 ^= 1;
+    let mut j = Jobs::default();
+    j.start(roots, rep);
+    let (_, ev) =
+        j.rx.recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+    assert!(matches!(ev, Event::Offline));
+    assert!(j.rows.is_empty());
+    j.close();
+}

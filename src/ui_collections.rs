@@ -81,7 +81,7 @@ impl App {
     }
     pub(super) fn collection(&mut self, id: u16, p: &Page) -> Result<(), String> {
         let h = self.h;
-        if id >= 111 {
+        if (111..=116).contains(&id) {
             return self.memory(id);
         }
         if id == 63 {
@@ -113,6 +113,9 @@ impl App {
                     (122, "교재와 확인한 파일을 현재 모음에 넣기"),
                     (98, "다운로드 확장자와 머리글 확인"),
                     (120, "같은 뜻의 이름 찾기"),
+                    (127, "태그 붙이기 · 모음 이름 칸에 입력"),
+                    (128, "입력한 태그만 떼기"),
+                    (129, "태그와 분류로 찾는 법"),
                     (121, "동의어 편집 · 모음 이름 칸에 도커=Docker"),
                     (123, "공유 사본과 OCR 지원 상태"),
                     (124, "공유용 JPEG 사본 만들기"),
@@ -157,7 +160,7 @@ impl App {
                             .as_ref()
                             .is_some_and(|p| p.items.first().is_some_and(|l| l.kind == "교재")),
                         20 => !selected_files.is_empty(),
-                        121 => IsWindowVisible(ctl(h, 64)) != 0,
+                        121 | 127 | 128 => IsWindowVisible(ctl(h, 64)) != 0,
                         62 => p.gallery.is_some(),
                         95 => some(&["jpg", "png", "jpeg", "heic", "webp"]),
                         96 => some(&["pdf", "docx", "hwpx", "hwp", "txt", "md", "html"]),
@@ -250,7 +253,13 @@ impl App {
                     return Ok(());
                 }
             }
-            69..=72 | 80 | 81 | 86 => {
+            129 => {
+                unsafe {
+                    MessageBoxW(h,wide("모음 이름 칸에 여행을 입력하고 파일을 고른 뒤 도구 더보기에서 태그를 붙이세요.\r\n\r\n검색과 자동 모음에서 태그:여행 또는 -태그:여행을 쓰세요.\r\n분류:미검토, 분류:검토끝, 분류:보호, 분류:사진, 분류:캡처, 분류:교재도 쓸 수 있어요. 분류:미분류는 태그 없는 파일입니다.\r\n공백은 모두 일치, 자동 모음에서 | 양쪽에 공백을 두면 하나라도 일치예요.").as_ptr(),w!("태그와 분류"),MB_OK);
+                }
+                return Ok(());
+            }
+            69..=72 | 80 | 81 | 86 | 127 | 128 => {
                 if self.busy || !Arc::ptr_eq(&p.rows, &self.j.rows) {
                     return Err("목록이 바뀌었어요. 다시 선택하세요.".into());
                 }
@@ -262,8 +271,16 @@ impl App {
                 }) {
                     return Err("민감한 경로는 모음에서 제외합니다.".into());
                 }
-                self.history
-                    .apply(&mut self.v.book, |b| b.mark(&scope, s.keys.clone(), id))?;
+                self.history.apply(&mut self.v.book, |b| {
+                    if id >= 127 {
+                        b.tag(s.keys.clone(), &name, id == 127)
+                    } else {
+                        b.mark(&scope, s.keys.clone(), id)
+                    }
+                })?;
+                if id >= 127 && !matches!(next, 68 | 78 | 79 | 83..=85) {
+                    next = 83;
+                }
                 self.restore = Some(s);
                 if id <= 72 {
                     next = 68
@@ -320,8 +337,8 @@ impl App {
                         continue;
                     }
                     match (
-                        old.iter().any(|x| x.matches(r)),
-                        q.iter().any(|x| x.matches(r)),
+                        old.iter().any(|x| x.with_book(r, &self.v.book)),
+                        q.iter().any(|x| x.with_book(r, &self.v.book)),
                     ) {
                         (true, false) => remove += 1,
                         (false, true) => add += 1,
@@ -410,6 +427,7 @@ impl App {
             self.restore = None;
             self.previous = None;
             self.record = None;
+            self.pinned = Report::default();
             self.v.book = Default::default();
             self.history = Default::default();
             self.refill();
@@ -446,6 +464,7 @@ impl App {
             ) {
                 return Ok(());
             }
+            self.pinned.ids = r.scope.ids;
             self.v.roots = r.scope.roots;
             self.v.book = r.book;
             self.previous = r.list;

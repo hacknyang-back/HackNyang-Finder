@@ -405,7 +405,8 @@ impl Report {
     }
     pub fn valid(&self) -> bool {
         self.ids.iter().all(|(p, id)| {
-            check_dirs(p).is_ok()
+            local(p).is_ok()
+                && check_dirs(p).is_ok()
                 && open(p, false)
                     .and_then(|f| meta(&f))
                     .is_ok_and(|m| m.id == *id)

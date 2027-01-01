@@ -175,6 +175,7 @@ impl Record {
             .filter(|r| !r.sensitive())
             .map(|r| Key::from(r.as_ref()))
             .collect::<std::collections::BTreeSet<_>>();
+        Arc::make_mut(&mut b.tags).retain(|k, _| live.contains(k));
         Arc::make_mut(&mut b.reviewed).retain(|k| live.contains(k));
         Arc::make_mut(&mut b.dismissed).retain(|(x, y)| live.contains(x) && live.contains(y));
         if !save_list {
@@ -203,7 +204,7 @@ impl Record {
         })
     }
     fn pack(&self) -> Result<Vec<u8>> {
-        let mut w = Writer(b"FINDER08\x01".to_vec());
+        let mut w = Writer(b"FINDER08\x02".to_vec());
         w.n(self.scope.roots.len() as _);
         for (p, r) in &self.scope.roots {
             w.path(p)?;
@@ -226,6 +227,13 @@ impl Record {
                 } else {
                     *yes as u64
                 })
+            }
+        }
+        w.n(self.book.tags.values().map(|ts| ts.len() as u64).sum());
+        for (k, tags) in self.book.tags.iter() {
+            for tag in tags {
+                w.key(k)?;
+                w.string(tag)?;
             }
         }
         w.n(self.book.reviewed.len() as _);
@@ -254,7 +262,7 @@ impl Record {
         Ok(w.0)
     }
     fn unpack(data: &[u8]) -> Result<Self> {
-        let mut r = Reader(data.strip_prefix(b"FINDER08\x01").ok_or(BAD)?);
+        let mut r = Reader(data.strip_prefix(b"FINDER08\x02").ok_or(BAD)?);
         let mut scope = Scope::default();
         for _ in 0..r.count(64)? {
             scope.roots.push((r.path()?, r.role()?))
@@ -279,6 +287,10 @@ impl Record {
                     return Err(BAD);
                 }
             }
+        }
+        for _ in 0..r.count(LIMIT)? {
+            book.tag(vec![r.key()?], &r.string()?, true)
+                .map_err(|_| BAD)?;
         }
         for _ in 0..r.count(LIMIT)? {
             Arc::make_mut(&mut book.reviewed).insert(r.key()?);
@@ -510,8 +522,14 @@ mod tests {
                 .windows("도커".len())
                 .any(|x| x == "도커".as_bytes())
         );
+        b.tag(vec![Key::from(rows[0].as_ref())], "월요일", true)
+            .unwrap();
         let list = Record::snapshot(scope, &b, &rows, true).unwrap();
         let data = list.pack().unwrap();
+        assert_eq!(Record::unpack(&data).unwrap().book.tags, b.tags);
+        let mut old = data.clone();
+        old[8] = 1;
+        assert!(Record::unpack(&old).is_err());
         for i in 0..data.len() {
             assert!(Record::unpack(&data[..i]).is_err())
         }

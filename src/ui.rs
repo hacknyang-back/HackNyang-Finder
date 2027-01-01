@@ -619,6 +619,7 @@ fn layout_at(h: HWND, big: bool, fonts: &mut [HFONT; 2], renew: bool, dpi: i32) 
 }
 
 struct App {
+    pinned: Report,
     record: Option<Meta>,
     previous: Option<crate::collections::Baseline>,
     history: crate::collections::History,
@@ -676,7 +677,7 @@ impl App {
         self.v.selected.clear();
         self.display(Arc::default());
         self.busy = true;
-        self.j.start(self.v.roots.clone());
+        self.j.start(self.v.roots.clone(), self.pinned.clone());
         set(
             self.h,
             8,
@@ -846,6 +847,7 @@ impl App {
                 }
                 19 => {
                     self.v.roots.clear();
+                    self.pinned=Report::default();self.saved_roots.clear();
                     self.v.destination = None;
                     self.start();
                     set(h, 2, "")
@@ -1148,7 +1150,7 @@ impl App {
                         self.status(&e)
                     }
                 }
-                63..=89 | 111..=116 => {
+                63..=89 | 111..=116 |127..=129 => {
                     if let Err(e) = self.collection(id, &p) {
                         self.status(&e)
                     }
@@ -1302,7 +1304,17 @@ impl App {
                 Event::Progress(n, s) if id == self.j.id => {
                     self.status(&format!("발견 {n}개 · {s}"))
                 }
+                Event::Offline if id == self.j.id => {
+                    self.j.stop();
+                    self.busy = false;
+                    self.due = None;
+                    self.display(Arc::default());
+                    self.status("폴더가 연결되지 않았거나 다른 위치예요. 다시 연결 후 다시 검사하거나 범위를 비우고 직접 고르세요.");
+                }
                 Event::Ready(rows, rep, done) if id == self.j.id => {
+                    if done {
+                        self.pinned.ids = rep.ids.clone();
+                    }
                     self.j.rows = rows;
                     self.j.report = rep;
                     self.j.done = done;
@@ -1384,6 +1396,7 @@ pub fn run() {
         controls(h);
         let mut app = App {
             record: None,
+            pinned: Report::default(),
             previous: None,
             history: Default::default(),
             back: None,
