@@ -649,7 +649,11 @@ impl App {
         if self.v.mode != 10 && self.v.mode != 11 && self.v.mode != 12 {
             self.display(Arc::default())
         }
-        let label = get(self.h, self.v.mode).to_string_lossy().into_owned();
+        let label = match self.v.mode {
+            99 => "축소 비교".into(),
+            95 => "사진 후보".into(),
+            _ => get(self.h, self.v.mode).to_string_lossy().into_owned(),
+        };
         set(self.h, 6, &format!("검색냥   /   {label}"));
         self.busy = true;
         self.status("결과 계산 중…");
@@ -755,6 +759,12 @@ impl App {
                     } else {
                         "일시 정지"
                     })
+                }
+                17 if self.j.analysing => {
+                    self.j.cancel_analysis();
+                    self.j.scan.pause.store(false, Ordering::Relaxed);
+                    set(h, 16, "일시 정지");
+                    self.status("분석을 취소했어요. 목록은 유지합니다.")
                 }
                 17 => {
                     self.j.stop();
@@ -974,15 +984,69 @@ impl App {
                         self.status("그림 비교나 영상 비교를 먼저 하세요.")
                     }
                 }
+                95..=98 => {
+                    if !self.j.done
+                        || self.busy
+                        || self.j.analysing
+                        || p.len() == 0
+                        || !Arc::ptr_eq(&self.j.rows, &p.rows)
+                    {
+                        self.status("목록을 확인하고 진행 중인 분석을 마치거나 취소하세요.");
+                        return;
+                    }
+                    let mut v = self.v.clone();
+                    v.mode = id;
+                    v.text.clear();
+                    v.content.clear();
+                    v.col = -1;
+                    v.selected.clear();
+                    let mut items = selected(h);
+                    if id == 97 && items.len() != 1 {
+                        self.status("HTML 또는 Markdown 교재 한 개를 선택하세요.");
+                        return;
+                    }
+                    if items.is_empty() {
+                        items.extend(0..p.len())
+                    }
+                    for i in items {
+                        if let Some(l) = p.line(i)
+                            && let Some(r) = p.file(&l)
+                        {
+                            v.selected.insert(r.path.clone());
+                        }
+                    }
+                    if v.selected.is_empty() {
+                        self.status("현재 폴더에서 확인한 파일이 필요해요.");
+                        return;
+                    }
+                    self.remember(&p);
+                    self.j.analyse(v);
+                    self.status("현재 목록 분석 중 · 검색을 계속할 수 있어요.");
+                }
+                100 => {
+                    if let Some(result) = self.j.recent.clone() {
+                        self.j.filter.cancel();
+                        self.j.view_id += 1;
+                        self.busy = false;
+                        self.due = None;
+                        self.status(&result.summary);
+                        self.display(result)
+                    } else {
+                        self.status("최근 분석 결과가 없어요.")
+                    }
+                }
                 63..=89 | 111..=116 => {
                     if let Err(e) = self.collection(id, &p) {
                         self.status(&e)
                     }
                 }
-                48..=50 | 53 | 60 | 61 => {
+                48..=50 | 53 | 60 | 61 | 99 => {
+                    if self.j.analysing {
+                        self.j.cancel_analysis()
+                    }
                     self.remember(&p);
                     self.v.selected.clear();
-                    if matches!(id, 49 | 53 | 60 | 61) {
+                    if matches!(id, 49 | 53 | 60 | 61 | 99) {
                         let mut indices = selected(h);
                         if indices.is_empty() && p.len() == 2 {
                             indices.extend([0, 1]);
@@ -1089,8 +1153,32 @@ impl App {
                 self.j.report.summary()
             ));
         }
+        if self.j.analysing && !self.busy && !self.j.scan.pause.load(Ordering::Relaxed) {
+            self.status(&format!(
+                "분석 중 · {} 읽음 · 검색 결과 {}개 · 취소하면 목록을 유지해요.",
+                unit(self.j.analysis.bytes.load(Ordering::Relaxed)),
+                PAGE.with_borrow(|p| p.len())
+            ));
+        }
         while let Ok((id, event)) = self.j.rx.try_recv() {
             match event {
+                Event::Analysis(view, result) if id == self.j.analysis_id => {
+                    self.j.analysing = false;
+                    match result {
+                        Ok(page) => {
+                            self.j.recent = Some(page.clone());
+                            if view == self.j.view_id && self.due.is_none() {
+                                self.status(&page.summary);
+                                self.display(page)
+                            } else {
+                                self.status(
+                                    "분석 완료 · 도구 더보기에서 최근 분석 결과를 확인하세요.",
+                                )
+                            }
+                        }
+                        Err(e) => self.status(&e),
+                    }
+                }
                 Event::Progress(n, s) if id == self.j.id => {
                     self.status(&format!("발견 {n}개 · {s}"))
                 }
@@ -1205,7 +1293,9 @@ pub fn run() {
                 app.pump();
                 // 입력 대기와 진행량 표시 외에는 작업 스레드가 결과 도착을 알린다.
                 let needed = app.due.is_some()
-                    || (app.busy && app.j.done && !app.j.scan.pause.load(Ordering::Relaxed));
+                    || ((app.busy || app.j.analysing)
+                        && app.j.done
+                        && !app.j.scan.pause.load(Ordering::Relaxed));
                 if needed && !ticking {
                     ticking = SetTimer(h, 1, 32, None) != 0;
                 } else if !needed && ticking {

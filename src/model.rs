@@ -149,7 +149,7 @@ pub struct View {
 }
 
 pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result<Page, String> {
-    if matches!(v.mode, 60 | 61) {
+    if matches!(v.mode, 60 | 61 | 99) {
         return crate::visual::render(rows, v, c);
     }
     if v.mode == 53 {
@@ -189,6 +189,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
     p.note = "목록에서 파일을 선택하면 경로와 크기가 표시됩니다.\r\n\r\n검색 예시\r\nㄷㅋ\r\next:txt,md -백업\r\nsize:>500MiB\r\n수정일:최근30일".into();
     match v.mode {
         68 | 78 | 79 | 83..=85 => crate::collections::render(&mut p, v, report, &found, c)?,
+        95 => crate::visual::analyse(&mut p, &found, v, c)?,
         11 => crate::space::capacity(&mut p, v, &found),
         13 | 31 | 42 => crate::plan::build(&mut p, v, &found, report, c)?,
         12 => crate::space::pair(&mut p, v, &found, c, !issues.issues.is_empty())?,
@@ -235,6 +236,7 @@ pub fn render(rows: Arc<Rows>, report: &Report, v: &View, c: &Control) -> Result
 }
 
 pub enum Event {
+    Analysis(u64, Result<Arc<Page>, String>),
     Progress(usize, String),
     Ready(Arc<Rows>, Report, bool),
     Page(Result<Arc<Page>, String>),
@@ -258,6 +260,10 @@ pub struct Jobs {
     pub view_id: u64,
     pub scan: Control,
     pub filter: Control,
+    pub analysis: Control,
+    pub analysing: bool,
+    pub recent: Option<Arc<Page>>,
+    pub analysis_id: u64,
     pub rows: Arc<Rows>,
     pub report: Report,
     pub done: bool,
@@ -276,6 +282,10 @@ impl Default for Jobs {
             view_id: 0,
             scan: Control::default(),
             filter: Control::default(),
+            analysis: Control::default(),
+            analysing: false,
+            recent: None,
+            analysis_id: 0,
             rows: Arc::default(),
             report: Report::default(),
             done: false,
@@ -289,7 +299,48 @@ impl Jobs {
     pub fn reap(&mut self) {
         self.workers.retain(|w| !w.is_finished());
     }
+    pub fn cancel_analysis(&mut self) {
+        self.analysis.cancel();
+        self.analysing = false;
+        self.analysis_id += 1;
+        self.recent = None;
+    }
+    pub fn analyse(&mut self, v: View) {
+        self.cancel_analysis();
+        self.analysing = true;
+        self.analysis = Control {
+            pause: self.scan.pause.clone(),
+            quiet: self.scan.quiet.clone(),
+            ..Default::default()
+        };
+        let (c, id, view, rows, rep, tx, window, gate) = (
+            self.analysis.clone(),
+            self.analysis_id,
+            self.view_id,
+            self.rows.clone(),
+            self.report.clone(),
+            self.tx.clone(),
+            self.window,
+            self.gate.clone(),
+        );
+        self.workers.push(thread::spawn(move || {
+            use windows_sys::Win32::System::Threading::*;
+            unsafe {
+                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+            let Ok(_lock) = gate.lock() else { return };
+            if !c.tick(0) {
+                return;
+            }
+            let p = render(rows, &rep, &v, &c);
+            if c.tick(0) {
+                let _ = tx.send((id, Event::Analysis(view, p.map(Arc::new))));
+                wake(window)
+            }
+        }));
+    }
     pub fn stop(&mut self) {
+        self.cancel_analysis();
         self.scan.cancel();
         self.filter.cancel();
         for w in &self.workers {

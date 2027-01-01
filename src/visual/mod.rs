@@ -1,10 +1,12 @@
 //! 파일명, 파일 크기, 유사도로 정리 대상을 만들지 않는다.
+mod photos;
 mod reader;
 use crate::{
     docs::worker,
     model::{Line, Page, View},
     scan::{Control, Entry, Rows},
 };
+pub use photos::analyse;
 pub use reader::child;
 use std::sync::Arc;
 const LIMIT: usize = 64 << 20;
@@ -197,8 +199,16 @@ pub fn render(rows: Arc<Rows>, v: &View, c: &Control) -> Result<Page, String> {
     }
     ix.sort_by_key(|&i| &rows[i].path);
     let audio = v.acoustic && cfg!(feature = "fingerprint");
-    let a = read(&rows[ix[0]], c, video, audio).map_err(|s| format!("A 읽지 못함 · {s}"))?;
-    let b = read(&rows[ix[1]], c, video, audio).map_err(|s| format!("B 읽지 못함 · {s}"))?;
+    let small = v.mode == 99;
+    let decode = |i: usize| {
+        if small {
+            photos::thumbnail(&rows[i], c)
+        } else {
+            read(&rows[i], c, video, audio)
+        }
+    };
+    let a = decode(ix[0]).map_err(|s| format!("A 읽지 못함 · {s}"))?;
+    let b = decode(ix[1]).map_err(|s| format!("B 읽지 못함 · {s}"))?;
     let desc = [description(&a, video), description(&b, video)];
     let lossy = ix.iter().any(|&i| rows[i].ext != "png");
     let mut pairs = vec![];
@@ -229,7 +239,9 @@ pub fn render(rows: Arc<Rows>, v: &View, c: &Control) -> Result<Page, String> {
             note += &format!("{s}\r\n");
             pair.caption = format!("{s}   ·   {}", pair.caption);
         } else {
-            title = if r.exact {
+            title = if small {
+                "축소본으로만 비교 · 원본 미확인"
+            } else if r.exact {
                 "같은 픽셀"
             } else if r.resized && r.close {
                 "크기 변경 후보"
