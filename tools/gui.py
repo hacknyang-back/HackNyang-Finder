@@ -6,6 +6,17 @@ u=C.windll.user32
 k=C.windll.kernel32
 g=C.windll.gdi32
 u.SetProcessDPIAware()
+# x64 핸들과 포인터를 Python 기본 32비트 정수로 자르지 않는다.
+g.CreateCompatibleDC.argtypes=[W.HDC]
+g.CreateCompatibleDC.restype=W.HDC
+g.CreateDIBSection.argtypes=[W.HDC,C.c_void_p,W.UINT,C.POINTER(C.c_void_p),W.HANDLE,W.DWORD]
+g.CreateDIBSection.restype=W.HANDLE
+g.SelectObject.argtypes=[W.HDC,W.HANDLE]
+g.SelectObject.restype=W.HANDLE
+g.DeleteObject.argtypes=[W.HANDLE]
+g.DeleteDC.argtypes=[W.HDC]
+g.PatBlt.argtypes=[W.HDC,C.c_int,C.c_int,C.c_int,C.c_int,W.DWORD]
+u.PrintWindow.argtypes=[W.HWND,W.HDC,W.UINT]
 u.SendMessageW.argtypes=[W.HWND,W.UINT,W.WPARAM,W.LPARAM]
 u.SendMessageW.restype=W.LPARAM
 def wait(fn,timeout=7):
@@ -60,7 +71,7 @@ def snap(name,mask=True,*,client_only=False):
         bmp=g.CreateDIBSection(m,header,0,C.byref(bits),None,0)
         assert bmp and bits.value,'CreateDIBSection'
         old=g.SelectObject(m,bmp)
-        assert old and old!=-1,'SelectObject'
+        assert old and old!=C.c_void_p(-1).value,'SelectObject'
         # 마스크를 그리기 전에 실제 창 내용이 있는지 먼저 확인한다.
         for flags in ((1,3,1) if client_only else (3,1,3)):
             C.memset(bits.value,0,w*b*4)
@@ -69,6 +80,8 @@ def snap(name,mask=True,*,client_only=False):
                 if len(set(C.string_at(bits.value,w*b*4)[1::4]))>1:
                     break
             print('자체 창 캡처 재시도',flags,flush=True)
+            assert u.GetWindowThreadProcessId(h,C.byref(pid)) and pid.value==proc.pid
+            u.RedrawWindow(h,None,None,0x185)  # 무효화 후 자식 창까지 즉시 다시 그린다.
             time.sleep(.2)
         else:
             raise AssertionError('PrintWindow 실패 또는 빈 화면')
@@ -84,7 +97,7 @@ def snap(name,mask=True,*,client_only=False):
         raw=C.string_at(bits.value,w*b*4)
         assert len(set(raw[1::4]))>1,'빈 창 캡처'
     finally:
-        if old and old!=-1:g.SelectObject(m,old)
+        if old and old!=C.c_void_p(-1).value:g.SelectObject(m,old)
         if bmp:g.DeleteObject(bmp)
         g.DeleteDC(m)
     out=bytearray()

@@ -26,6 +26,7 @@ for key in ("유휴","반복","대량","관측"):
     if key!="대량":
         assert not any(s["children"] for s in values)
 assert len(group("대량 완료"))==1 and "32000/32000" in group("대량 완료")[0]
+assert lines.count("대량 캡처 성공")==1 and not group("대량 캡처 실패")
 assert group("관측") and float(group("관측")[-1].split()[1])>=3600
 assert "원본 변동 0" in "\n".join(lines)
 for prefix in ("JPEG","32천","분석 취소","자식 0","32000개","대량 완료","원본 변동"):

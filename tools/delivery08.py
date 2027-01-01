@@ -1,6 +1,6 @@
-"""현재 소스로 직접 빌드한 로컬 ZIP을 풀어 두 번째 수업 사본만 다시 읽는다."""
+"""직접 빌드한 ZIP 또는 그와 바이트가 같은 공개 ZIP을 풀어 두 번째 수업 사본만 다시 읽는다."""
 from pathlib import Path
-import tempfile, zipfile, hashlib, tomllib, ctypes as C
+import sys, tempfile, zipfile, hashlib, tomllib, ctypes as C
 from product08 import run
 from drawer08 import command, select, status, start, close, snapshot, g, search
 
@@ -8,9 +8,14 @@ from drawer08 import command, select, status, start, close, snapshot, g, search
 def check():
     version = tomllib.loads(Path('Cargo.toml').read_text(encoding='utf-8-sig'))['package']['version']
     folder = Path('dist/Release')
+    if '--download' in sys.argv:
+        folder = Path('lab/download')
     archive = folder/f'HackNyang-Finder-v{version}-Windows-x64.zip'
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     assert (folder/'SHA256SUMS.txt').read_text().strip()==digest+'  '+archive.name
+    if '--download' in sys.argv:
+        for item in (archive,folder/'SHA256SUMS.txt'):
+            assert item.read_bytes()==(Path('dist/Release')/item.name).read_bytes()
     stage = Path(tempfile.mkdtemp(prefix='unpack-',dir='lab')).resolve()
     names={'HackNyangFinder.exe','SHA256SUMS.txt','시작하기.md','NOTICE.txt','Rust-COPYRIGHT-library.html','LICENSE'}
     with zipfile.ZipFile(archive) as z:
