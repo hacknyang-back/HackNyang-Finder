@@ -2,4 +2,4 @@
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [build]
-jobs = 1
+jobs = 2

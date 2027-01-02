@@ -241,7 +241,7 @@ pub(super) fn space(p: &Path, n: u64) -> Result<()> {
     )
 }
 fn copy_one(parent: &Path, src: &mut File, path: &Path, part: &Part, c: &Control) -> Result<()> {
-    let tmp = parent.join(format!("검색냥-복사중-{:x}.tmp", nonce()));
+    let tmp = parent.join(format!("파인더-복사중-{:x}.tmp", nonce()));
     let mut f = OpenOptions::new()
         .access_mode(
             windows_sys::Win32::Foundation::GENERIC_WRITE

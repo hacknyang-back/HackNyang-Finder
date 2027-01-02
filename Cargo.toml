@@ -1,9 +1,9 @@
 [package]
 name = "HackNyangFinder"
-version = "0.5.0-preview.1"
+version = "0.5.0"
 edition = "2024"
 license = "Apache-2.0"
-include = ["src/**", "tools/codec.cmd", "app.manifest", "build.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "NOTICE.txt"]
+include = ["src/**", "assets/**", "tools/codec.cmd", "app.manifest", "build.rs", "Cargo.toml", "Cargo.lock", "LICENSE", "NOTICE.txt"]
 
 [dependencies]
 quick-xml = "=0.42.0"
@@ -15,7 +15,7 @@ windows-sys = {version="=0.61.2", features=[
 "Win32_UI_Controls","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse",
 "Win32_UI_Input_Ime","Win32_UI_HiDpi","Win32_System_DataExchange","Win32_System_Memory","Win32_System_Threading",
 "Win32_System_Com","Win32_Security_Cryptography","Win32_Security","Win32_Security_Authorization","Win32_Globalization","Win32_System_JobObjects","Win32_System_Time","Win32_System_Ioctl","Win32_System_IO",
-"Win32_System_SystemInformation","Win32_System_Diagnostics_ToolHelp","Win32_UI_Controls_Dialogs"
+"Win32_System_SystemInformation","Win32_System_Diagnostics_ToolHelp","Win32_UI_Controls_Dialogs","Win32_System_Power","Win32_System_Registry","Win32_Graphics_Dwm","Win32_UI_Accessibility","Win32_System_Ole"
 ]}
 serde_json = "=1.0.158"
 serde = { version = "=1.0.230", features = ["derive","rc"] }

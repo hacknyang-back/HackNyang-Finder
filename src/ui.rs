@@ -268,7 +268,7 @@ fn create_controls(h: HWND, extra: Option<HFONT>) {
             (3, "폴더 선택…"),
             (4, "범위 추가"),
             (5, ""),
-            (6, "검색냥   /   파일 찾기"),
+            (6, "전문가   /   파일 찾기"),
             (
                 7,
                 "어디에서 찾을까요? 폴더를 고르거나 여기에 끌어 놓으세요.",
@@ -851,7 +851,7 @@ impl App {
             120 => "동의어 찾기".into(),
             _ => get(self.h, self.v.mode).to_string_lossy().into_owned(),
         };
-        set(self.h, 6, &format!("검색냥   /   {label}"));
+        set(self.h, 6, &format!("전문가   /   {label}"));
         self.busy = true;
         // 파일명만 다시 찾을 때는 직전 결과를 보여 주되 완료 표시는 즉시 거둔다.
         self.status(if self.v.mode == 10 && self.v.content.is_empty() {
@@ -952,7 +952,7 @@ impl App {
                     set(
                         h,
                         6,
-                        &format!("검색냥   /   {}", get(h, id).to_string_lossy()),
+                        &format!("전문가   /   {}", get(h, id).to_string_lossy()),
                     );
                     if id != 31 {
                         self.v.selected.clear()
@@ -1572,7 +1572,7 @@ pub fn run() {
             0,
             wc.lpszClassName,
             wide(format!(
-                "검색냥 08 시험판  ·  파일 찾기와 작업 서랍   {}",
+                "파인더 전문가  ·  파일 찾기와 작업 서랍   {}",
                 env!("CARGO_PKG_VERSION")
             ))
             .as_ptr(),
@@ -1760,7 +1760,7 @@ fn p03_dpi_layout() {
                     let dc = GetDC(title);
                     let old = SelectObject(dc, fonts[1]);
                     for mode in [10, 11, 12, 13, 31, 42, 48, 49, 50, 53, 60, 61] {
-                        let text = wide(format!("검색냥   /   {}", get(h, mode).to_string_lossy()));
+                        let text = wide(format!("전문가   /   {}", get(h, mode).to_string_lossy()));
                         let mut size = SIZE::default();
                         assert_ne!(
                             GetTextExtentPoint32W(

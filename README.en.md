@@ -1,34 +1,51 @@
 # HackNyang Finder
 
-**Find class materials and prepare copies with virtual collections and a staging drawer.**
+Press a hotkey, type two or three letters, and the file is there. Press Enter to open it. A Windows app that never sends file names or contents anywhere. The app itself is in Korean. · [한국어](README.md)
 
-[Get preview v0.5.0-preview.1](https://github.com/hacknyang-back/HackNyang-Finder/releases/tag/v0.5.0-preview.1)　·　Windows x64　·　[한국어](README.md)
+![Results for "도커" matched by name and by text inside documents](docs/images/find.png)
 
-**Quick start**　This preview is unsigned. Verify the ZIP, extract everything to a new folder and launch HackNyangFinder.exe.
+## What it does
 
-Register a sample folder, search by Korean initials and verify that the student copy excludes the answer notes.
+- **Find by name.** Korean initials (`ㄷㅋ`), initials mixed with words, and words typed with the wrong keyboard layout (`ehzj` for 도커) all work. Word order and spacing do not matter.
+- **Find by what is written inside.** Reads PPTX, XLSX, DOCX, HWP, HWPX, PDF and plain text, and shows the slide number and surrounding text.
+- **Open right away.** Enter opens the file. Drag a result into a mail or chat window.
+- **Ready at launch.** The last list is remembered; only changes are checked again.
+- **Expert window.** Duplicate finding, document, image, music and video comparison, and the lesson drawer from earlier versions are all still there.
 
-<p align="center"><img src="evidence/08/drawer.png" width="620" alt="HackNyang Finder — Find class materials and prepare copies with virtual collections and a staging drawer."></p>
+## Get it
 
-<details>
-<summary><strong>Files and SHA-256</strong></summary>
+1. Download `HackNyang-Finder-v…-Windows-x64.zip` from the [latest release](https://github.com/hacknyang-back/HackNyang-Finder/releases/latest).
+2. Extract everything to a new folder and run `HackNyangFinder.exe`. No installer, no admin rights.
+3. Pick the folders to search and press **시작** (Start). Nothing is read before that.
 
-#### [v0.5.0-preview.1](https://github.com/hacknyang-back/HackNyang-Finder/releases/tag/v0.5.0-preview.1) · 2027-01-01 UTC
+**Windows may show a warning.** The app is not code-signed, so "Windows protected your PC" can appear. That means Windows cannot confirm who made it. Compare the ZIP's SHA-256 with `SHA256SUMS.txt` in the release first, and do not run it if they differ. Do not turn off Windows security features.
 
-- [HackNyang-Finder-v0.5.0-preview.1-Windows-x64.zip](https://github.com/hacknyang-back/HackNyang-Finder/releases/download/v0.5.0-preview.1/HackNyang-Finder-v0.5.0-preview.1-Windows-x64.zip)  
-  SHA-256 `8294411567c37b19c6ff9c83277f7511eba00dd4cb477475a7b40d256b2de1f9`
+```powershell
+Get-FileHash .\HackNyang-Finder-v*-Windows-x64.zip
+```
 
-[SHA256SUMS.txt](https://github.com/hacknyang-back/HackNyang-Finder/releases/download/v0.5.0-preview.1/SHA256SUMS.txt)
+## Keys
 
-Before launch, compare your file’s SHA-256 with the matching value above.
+| Key | Action |
+|---|---|
+| Ctrl+Alt+F | Call the finder from anywhere (can be changed) |
+| Enter / Ctrl+Enter | Open / show in folder |
+| Ctrl+C / Ctrl+Shift+C | Copy file / copy path |
+| Tab | More actions |
+| Ctrl+1 – 5 | All, documents, pictures, videos, folders |
+| F6 / F1 / Esc | Move focus / help / close |
 
-</details>
+## Safety
 
-<details>
-<summary><strong>Test results, limitations and development history</strong></summary>
+- Only the folders you pick are read, and the network is not used. The list is encrypted for your Windows account and stays on this PC. You can erase it in Settings.
+- Documents are read one at a time in a separate restricted process. Macros and external links are never opened.
+- Private keys, tokens, `.env` files and wallets are found by name only.
+- OneDrive files that are not downloaded are listed by name and are not downloaded by searching.
 
-During analysis of 32,000 synthetic photos, p95 across 240 search, selection and detail interactions was 47.165 ms. Drive replacement and real IME input remain untested.
+## Limits
 
-[Setup & usage](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/START.md) · [Tests](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/CHECK08.md) · [History](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/CHANGELOG.md) · [Roadmap & gaps](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/ROADMAP.md)
+- Old DOC, PPT and XLS files are found by name only. PDFs are read only when they contain real text with usable font information.
+- Text inside pictures is not searchable yet. Network drives are not supported.
+- Not tried: Windows 10, plugging external drives in and out, usability tests with several people. The 60-minute soak test and the 32,000-photo run were left out this time.
 
-</details>
+[Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md) (Korean) · Apache-2.0

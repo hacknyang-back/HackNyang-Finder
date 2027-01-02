@@ -269,6 +269,25 @@ impl Query {
     }
 }
 
+/// 깨진 글자가 섞여 있어도 읽히는 만큼 읽는 CP949.
+pub fn korean(b: &[u8]) -> String {
+    if b.is_empty() {
+        return String::new();
+    }
+    let mut out = vec![0; b.len()];
+    let n = unsafe {
+        MultiByteToWideChar(
+            949,
+            0,
+            b.as_ptr(),
+            b.len() as _,
+            out.as_mut_ptr(),
+            out.len() as _,
+        )
+    };
+    String::from_utf16_lossy(&out[..n.max(0) as usize])
+}
+
 pub fn decode(b: &[u8]) -> Result<String, &'static str> {
     let mut text = if b.starts_with(&[255, 254]) || b.starts_with(&[254, 255]) {
         if !b.len().is_multiple_of(2) {
