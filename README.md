@@ -1,3 +1,42 @@
+# HackNyang Finder · 검색냥
+
+**수업 자료를 찾고 가상 모음과 작업 서랍에서 배포 사본을 준비합니다.**
+
+[시험판 받기 v0.5.0-preview.1](https://github.com/hacknyang-back/HackNyang-Finder/releases/tag/v0.5.0-preview.1)　·　Windows x64　·　[English](README.en.md)
+
+**빠른 시작**　서명되지 않은 공개 시험판입니다. 해시 확인 후 새 폴더에 ZIP을 모두 풀고 HackNyangFinder.exe를 실행하세요.
+
+시험 폴더를 등록하고 초성으로 파일을 찾은 뒤 학생용 사본에 해설이 빠졌는지 확인하세요.
+
+<p align="center"><img src="evidence/08/drawer.png" width="620" alt="HackNyang Finder · 검색냥 — 수업 자료를 찾고 가상 모음과 작업 서랍에서 배포 사본을 준비합니다."></p>
+
+<details>
+<summary><strong>설치 파일과 SHA-256</strong></summary>
+
+#### [v0.5.0-preview.1](https://github.com/hacknyang-back/HackNyang-Finder/releases/tag/v0.5.0-preview.1) · 2027-01-01 UTC
+
+- [HackNyang-Finder-v0.5.0-preview.1-Windows-x64.zip](https://github.com/hacknyang-back/HackNyang-Finder/releases/download/v0.5.0-preview.1/HackNyang-Finder-v0.5.0-preview.1-Windows-x64.zip)  
+  SHA-256 `8294411567c37b19c6ff9c83277f7511eba00dd4cb477475a7b40d256b2de1f9`
+
+[SHA256SUMS.txt](https://github.com/hacknyang-back/HackNyang-Finder/releases/download/v0.5.0-preview.1/SHA256SUMS.txt)
+
+실행 전 받은 파일의 SHA-256을 위 값과 대조하세요.
+
+</details>
+
+<details>
+<summary><strong>검증 결과와 한계 · 개발 기록</strong></summary>
+
+합성 사진 32,000장 분석 중 검색·선택·상세 표시 240회 p95는 47.165ms였습니다. 외장 장치 교체와 실제 IME 조합은 미확인입니다.
+
+[설치·사용](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/START.md) · [검증](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/CHECK08.md) · [개발 기록](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/CHANGELOG.md) · [계획·남은 검증](https://github.com/hacknyang-back/HackNyang-Finder/blob/cda329fdb9fee931f1d131197c9fbbbff5262470/ROADMAP.md)
+
+</details>
+
+---
+
+> **상세 사용법과 개발 기록**
+
 # 검색냥 · HackNyang Finder
 
 ## 수업마다 바뀌는 자료를 한 서랍에서 준비하세요
