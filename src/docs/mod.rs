@@ -4,6 +4,7 @@ pub mod lesson;
 mod package;
 mod pdf;
 pub mod related;
+pub mod text;
 mod view;
 pub(crate) mod worker;
 

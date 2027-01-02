@@ -156,7 +156,8 @@ pub fn meta(file: &File) -> io::Result<Meta> {
     let a: FILE_ID_INFO = info(file, FileIdInfo)?;
     let b: FILE_BASIC_INFO = info(file, FileBasicInfo)?;
     let s: FILE_STANDARD_INFO = info(file, FileStandardInfo)?;
-    if s.DeletePending || skip_attr(b.FileAttributes) || a.FileId.Identifier == [0; 16] {
+    if s.DeletePending || blocked(b.FileAttributes, || tag(file)) || a.FileId.Identifier == [0; 16]
+    {
         return Err(io::Error::other("정체성 미확인"));
     }
     Ok(Meta {
@@ -185,8 +186,24 @@ pub fn open(p: &Path, body: bool) -> io::Result<File> {
         .open(p)
 }
 
-pub fn skip_attr(a: u32) -> bool {
-    a & (0x400000 | 0x40000 | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_REPARSE_POINT) != 0
+/// 읽으면 저절로 내려받아지는 파일.
+pub const ONLINE: u32 = 0x400000 | 0x40000 | FILE_ATTRIBUTE_OFFLINE;
+
+/// 클라우드 파일과 압축·중복 제거 파일의 표시는 링크가 아니다. 정션과 심볼릭 링크는 따라가지 않는다.
+pub fn passable(tag: u32) -> bool {
+    tag & 0xffff_0fff == 0x9000_001a || matches!(tag, 0x8000_0013 | 0x8000_0017)
+}
+
+pub fn blocked(attrs: u32, tag: impl FnOnce() -> u32) -> bool {
+    attrs & ONLINE != 0 || attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && !passable(tag())
+}
+
+fn tag(file: &File) -> u32 {
+    info::<FILE_ATTRIBUTE_TAG_INFO>(file, FileAttributeTagInfo).map_or(0, |t| t.ReparseTag)
+}
+
+pub fn blocked_path(p: &Path, attrs: u32) -> bool {
+    blocked(attrs, || open(p, false).map_or(0, |f| tag(&f)))
 }
 
 pub fn check_dirs(p: &Path) -> io::Result<()> {
@@ -194,11 +211,148 @@ pub fn check_dirs(p: &Path) -> io::Result<()> {
     dirs.reverse();
     for d in dirs {
         let m = fs::symlink_metadata(d)?;
-        if !m.is_dir() || skip_attr(m.file_attributes()) {
+        if m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0
+            || blocked_path(d, m.file_attributes())
+        {
             return Err(io::Error::other("연결 또는 온라인 전용 폴더"));
         }
     }
     Ok(())
+}
+
+/// 내용을 읽지 않을 비밀 파일. 흔한 낱말이 들어 있다는 이유만으로 빼지 않고
+/// 정확한 이름, 확장자, 위치로 가린다.
+pub fn secret(p: &Path) -> bool {
+    let dir = |s: &str| {
+        matches!(
+            s,
+            ".ssh"
+                | ".aws"
+                | ".gnupg"
+                | ".azure"
+                | ".kube"
+                | ".docker"
+                | ".codex"
+                | ".claude"
+                | ".password-store"
+                | "credentials"
+                | "user data"
+                | "npki"
+                | "gpki"
+                | "appdata"
+                | "keychains"
+                | "wallets"
+        )
+    };
+    let parts = p
+        .iter()
+        .map(|x| x.to_string_lossy().to_lowercase())
+        .collect::<Vec<_>>();
+    let Some((name, above)) = parts.split_last() else {
+        return false;
+    };
+    if above.iter().any(|s| dir(s)) || dir(name) {
+        return true;
+    }
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    if name == ".env"
+        || name.starts_with(".env.")
+        || matches!(
+            ext,
+            "env"
+                | "pem"
+                | "pfx"
+                | "p12"
+                | "p8"
+                | "key"
+                | "ppk"
+                | "kdb"
+                | "kdbx"
+                | "jks"
+                | "keystore"
+                | "gpg"
+                | "pgp"
+                | "asc"
+                | "ovpn"
+                | "wallet"
+                | "agekey"
+                | "token"
+                | "secret"
+        )
+        || matches!(
+            name.as_str(),
+            ".netrc"
+                | "_netrc"
+                | ".pgpass"
+                | ".npmrc"
+                | ".pypirc"
+                | ".git-credentials"
+                | ".dockercfg"
+                | ".htpasswd"
+                | "kubeconfig"
+                | "wallet.dat"
+                | "ntuser.dat"
+                | "signcert.der"
+                | "cookies"
+                | "cookies.sqlite"
+                | "login data"
+                | "logins.json"
+                | "key3.db"
+                | "key4.db"
+                | "web data"
+                | "local state"
+                | "history"
+                | "places.sqlite"
+                | "service-account.json"
+                | "google-services.json"
+        )
+        || (["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+            .iter()
+            .any(|k| name.starts_with(k))
+            && ext != "pub")
+        || name.starts_with("client_secret")
+    {
+        return true;
+    }
+    // 사람이 비밀번호를 적어 두는 파일. 사본 번호는 떼고 본다.
+    let stem = stem
+        .split_once('(')
+        .map_or(stem, |(head, _)| head)
+        .trim()
+        .replace([' ', '-', '_'], "");
+    if matches!(
+        stem.as_str(),
+        "비번"
+            | "암호"
+            | "계정정보"
+            | "패스워드"
+            | "복구코드"
+            | "복구키"
+            | "시드문구"
+            | "인증키"
+            | "개인키"
+            | "토큰"
+            | "secret"
+            | "secrets"
+            | "token"
+            | "tokens"
+            | "accesstoken"
+            | "apikey"
+            | "apikeys"
+            | "privatekey"
+            | "seedphrase"
+            | "recoverycodes"
+            | "credentials"
+            | "passwd"
+    ) {
+        return true;
+    }
+    matches!(
+        ext,
+        "" | "txt" | "md" | "csv" | "json" | "yml" | "yaml" | "toml" | "ini" | "xlsx" | "log"
+    ) && ["비밀번호", "password", "passwd", "credential"]
+        .iter()
+        .any(|k| stem.contains(k))
 }
 
 pub struct Entry {
@@ -236,24 +390,7 @@ impl Entry {
         Ok(f)
     }
     pub fn sensitive(&self) -> bool {
-        self.unknown_link
-            || self.key.contains("chat")
-            || self.key.contains("대화")
-            || self.key.contains("비밀")
-            || self.key.contains("secret")
-            || self.key.contains("token")
-            || self.key.contains("password")
-            || self.key.contains("credential")
-            || self.key.contains("비밀번호")
-            || self.key.contains("key")
-            || self.key.contains("인증")
-            || self.key.contains("profile")
-            || self.key.contains("cookie")
-            || self.key.contains("history")
-            || self.key.contains("wallet")
-            || self.key.contains("login")
-            || self.key.contains("private")
-            || managed(&self.path)
+        self.unknown_link || secret(&self.path) || managed(&self.path)
     }
     pub fn plain(&self, needle: &str, c: &Control) -> Result<bool, &'static str> {
         if !matches!(
@@ -500,11 +637,11 @@ pub fn scan(roots: &Roots, c: &Control, mut emit: impl FnMut(Rows, &Report)) -> 
                     continue;
                 }
             };
-            if skip_attr(m.file_attributes()) {
+            if blocked_path(&p, m.file_attributes()) {
                 report.issue("링크·온라인 전용");
                 continue;
             }
-            if m.is_dir() {
+            if m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
                 stack.push(p);
                 continue;
             }

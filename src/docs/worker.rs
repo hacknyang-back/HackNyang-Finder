@@ -102,15 +102,21 @@ impl Drop for Job {
     }
 }
 pub(crate) fn restrict(child: &Child, visual: bool) -> Result<Job> {
+    if visual {
+        bound(child, 384 << 20, 100_000_000)
+    } else {
+        bound(child, 192 << 20, 30_000_000)
+    }
+}
+fn bound(child: &Child, memory: usize, time: u64) -> Result<Job> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_PROCESS_MEMORY
         | JOB_OBJECT_LIMIT_PROCESS_TIME
         | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    limits.BasicLimitInformation.PerProcessUserTimeLimit =
-        if visual { 100_000_000 } else { 30_000_000 };
-    limits.ProcessMemoryLimit = if visual { 384 << 20 } else { 192 << 20 };
+    limits.BasicLimitInformation.PerProcessUserTimeLimit = time as i64;
+    limits.ProcessMemoryLimit = memory;
     unsafe {
         let job = Job(CreateJobObjectW(null(), null()));
         if job.0.is_null()
@@ -231,6 +237,89 @@ pub(crate) fn run(
         return Err(IO.into());
     }
     Ok(data)
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtResumeProcess(process: HANDLE) -> i32;
+}
+pub enum Trouble {
+    Stopped,
+    Slow,
+    Died,
+}
+/// 읽기 전용 파일 핸들 하나를 자식의 표준 입력으로 넘긴다. 자식은 경로를 모른다.
+pub(crate) fn ask(
+    input: std::fs::File,
+    action: &str,
+    kind: &str,
+    limit: usize,
+    seconds: u64,
+    stop: &dyn Fn() -> bool,
+) -> std::result::Result<Vec<u8>, Trouble> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::*;
+    let exe = std::env::current_exe().map_err(|_| Trouble::Died)?;
+    // 제한을 걸기 전에는 한 명령도 실행하지 않도록 멈춘 채로 만든다.
+    let mut child = Command::new(exe)
+        .args([action, kind])
+        .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED)
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Trouble::Died)?;
+    let end = |child: &mut Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let Ok(_job) = bound(&child, 640 << 20, seconds * 10_000_000 / 2) else {
+        end(&mut child);
+        return Err(Trouble::Died);
+    };
+    if unsafe { NtResumeProcess(child.as_raw_handle()) } < 0 {
+        end(&mut child);
+        return Err(Trouble::Died);
+    }
+    let Some(output) = child.stdout.take() else {
+        end(&mut child);
+        return Err(Trouble::Died);
+    };
+    let reader = thread::spawn(move || {
+        let mut bytes = vec![];
+        output
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    });
+    let start = Instant::now();
+    let result = loop {
+        if stop() {
+            end(&mut child);
+            break Err(Trouble::Stopped);
+        }
+        if start.elapsed().as_secs() >= seconds {
+            end(&mut child);
+            break Err(Trouble::Slow);
+        }
+        match child.try_wait() {
+            Ok(Some(x)) if x.success() => break Ok(()),
+            Ok(None) => unsafe {
+                // 끝나는 즉시 깨어난다. 짧게 나눠 기다려 취소도 바로 본다.
+                WaitForSingleObject(child.as_raw_handle(), 50);
+            },
+            _ => {
+                end(&mut child);
+                break Err(Trouble::Died);
+            }
+        }
+    };
+    let data = reader.join();
+    result?;
+    match data {
+        Ok(Ok(d)) if d.len() <= limit => Ok(d),
+        _ => Err(Trouble::Died),
+    }
 }
 
 #[cfg(test)]

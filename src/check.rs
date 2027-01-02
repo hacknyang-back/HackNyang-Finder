@@ -8,9 +8,12 @@ pub fn sandbox() -> PathBuf {
         assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists)
     }
     check_dirs(&d).unwrap();
+    // 두 시험이 같은 순간에 시작해도 이름이 겹치지 않게 한다.
+    static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let root = d.join(format!(
-        "case-{}-{}",
+        "case-{}-{}-{}",
         std::process::id(),
+        TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -56,9 +59,20 @@ fn s03_s04() {
     assert!(watch.changed());
     assert!(rows[0].reader().is_err());
     assert_eq!(collect(&rs).0[0].name, "변경.txt");
-    assert!(skip_attr(0x400000));
-    assert!(skip_attr(0x400));
-    assert!(skip_attr(0x1000));
+    for online in [0x400000, 0x40000, 0x1000] {
+        assert!(blocked(online, || unreachable!()));
+    }
+    // 심볼릭 링크, 정션, 알 수 없는 표시는 막고 클라우드 파일 표시는 통과시킨다.
+    for (tag, stop) in [
+        (0xa000_000c, true),
+        (0xa000_0003, true),
+        (0, true),
+        (0x9000_001a, false),
+        (0x9000_601a, false),
+    ] {
+        assert_eq!(blocked(0x410, || tag), stop, "{tag:x}");
+    }
+    assert!(blocked(0x400400, || 0x9000_001a));
     assert!(local(std::path::Path::new(r"\\host\path")).is_err());
 }
 
@@ -277,6 +291,52 @@ fn s03_delete_resync() {
         fs::write(root.join(format!("{i}.txt")), "y").unwrap();
     }
     assert_eq!(collect(&roots).0.len(), 30);
+}
+
+#[test]
+fn secrets_by_exact_name() {
+    for name in [
+        r"C:\u\.env",
+        r"C:\u\.env.local",
+        r"C:\u\server.pem",
+        r"C:\u\보관.kdbx",
+        r"C:\u\id_rsa",
+        r"C:\u\id_ed25519.bak",
+        r"C:\u\.ssh\config",
+        r"C:\u\NPKI\yessign\signPri.key",
+        r"C:\u\NPKI\yessign\signCert.der",
+        r"C:\u\wallet.dat",
+        r"C:\u\User Data\Default\History",
+        r"C:\u\Login Data",
+        r"C:\u\logins.json",
+        r"C:\u\client_secret_1.json",
+        r"C:\u\비밀번호.txt",
+        r"C:\u\비밀번호 모음(2).xlsx",
+        r"C:\u\my passwords.csv",
+        r"C:\u\token.json",
+        r"C:\u\API_KEY.txt",
+        r"C:\u\복구 코드.md",
+        r"C:\u\.git-credentials",
+    ] {
+        assert!(secret(std::path::Path::new(name)), "{name}");
+    }
+    for name in [
+        r"C:\u\keyboard.docx",
+        r"C:\u\monkey.pdf",
+        r"C:\u\chat 정리.hwp",
+        r"C:\u\ChatGPT 수업.pptx",
+        r"C:\u\history of docker.docx",
+        r"C:\u\login 화면 설계.pptx",
+        r"C:\u\profile 사진.png",
+        r"C:\u\대화 연습.txt",
+        r"C:\u\인증 시험 안내.pdf",
+        r"C:\u\비밀번호 공격 실습.pptx",
+        r"C:\u\private 네트워크.docx",
+        r"C:\u\id_rsa.pub",
+        r"C:\u\tokenizer.md",
+    ] {
+        assert!(!secret(std::path::Path::new(name)), "{name}");
+    }
 }
 
 thread_local! {pub static EVALUATING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}

@@ -15,5 +15,8 @@ set "video="
 if defined CARGO_FEATURE_VIDEO set "video=/DFINDER_VIDEO"
 cl /nologo /W4 /WX /O2 /utf-8 /EHsc /std:c++17 /MT /c src\visual\image.cpp /Fo"%OUT_DIR%\image.obj" || exit /b 1
 cl /nologo %video% /W4 /WX /O2 /utf-8 /EHsc /std:c++17 /MT /c src\music\decode.cpp /Fo"%OUT_DIR%\decode.obj" || exit /b 1
-lib /nologo /OUT:"%OUT_DIR%\decode.lib" "%OUT_DIR%\decode.obj" "%OUT_DIR%\image.obj"
+cl /nologo /W4 /WX /O1 /utf-8 /EHsc /std:c++17 /MT /c src\home\draw.cpp /Fo"%OUT_DIR%\draw.obj" || exit /b 1
+cl /nologo /W4 /WX /O1 /utf-8 /EHsc /std:c++17 /MT /c src\home\shell.cpp /Fo"%OUT_DIR%\shell.obj" || exit /b 1
+rc /nologo /i "%OUT_DIR%" /fo "%OUT_DIR%\app.res" assets\app.rc || exit /b 1
+lib /nologo /OUT:"%OUT_DIR%\decode.lib" "%OUT_DIR%\decode.obj" "%OUT_DIR%\image.obj" "%OUT_DIR%\draw.obj" "%OUT_DIR%\shell.obj"
 

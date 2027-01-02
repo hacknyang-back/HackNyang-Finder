@@ -301,6 +301,19 @@ pub fn render(rows: Arc<Rows>, v: &View, c: &Control) -> Result<Page, String> {
     });
     Ok(p)
 }
+/// 파인더 미리보기용 작은 그림. 원본은 격리된 자식이 읽는다.
+pub fn small(p: &std::path::Path) -> Option<Frame> {
+    use crate::scan::{Role, blocked_path, meta, open};
+    let path = crate::list::long(p);
+    let attrs = std::os::windows::fs::MetadataExt::file_attributes(&path.symlink_metadata().ok()?);
+    if attrs & crate::scan::ONLINE != 0 || blocked_path(&path, attrs) {
+        return None;
+    }
+    let m = meta(&open(&path, false).ok()?).ok()?;
+    let r = Entry::new(path, m, Role::Target);
+    let m = photos::thumbnail(&r, &Control::default()).ok()?;
+    m.frames.into_iter().next()
+}
 pub fn tile(r: &Entry, c: &Control) -> Option<Vec<u32>> {
     let m = photos::thumbnail(r, c).ok()?;
     let f = m.frames.into_iter().next()?.show();

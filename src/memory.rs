@@ -26,7 +26,7 @@ const IO: &str = "기록을 바꾸지 못했어요. 권한과 저장 공간, 다
 const CONFLICT: &str = "다른 창의 기록이 있거나 변경됐어요. 이전 기록을 먼저 확인하세요.";
 type Result<T> = std::result::Result<T, &'static str>;
 
-fn crypt(input: &[u8], seal: bool) -> Result<Vec<u8>> {
+pub fn crypt(input: &[u8], seal: bool) -> Result<Vec<u8>> {
     if input.is_empty() || input.len() > MAX + 4096 {
         return Err(BAD);
     }
@@ -353,6 +353,9 @@ impl Record {
     }
 }
 pub fn location() -> Result<PathBuf> {
+    if let Some(d) = crate::home::data() {
+        return Ok(d.join("HackNyangFinder08"));
+    }
     unsafe {
         let mut ptr = null_mut();
         if SHGetKnownFolderPath(
@@ -377,7 +380,7 @@ pub fn location() -> Result<PathBuf> {
         Ok(p.join("HackNyangFinder08"))
     }
 }
-fn private_dir(p: &Path) -> Result<()> {
+pub fn private_dir(p: &Path) -> Result<()> {
     unsafe {
         let mut sd = null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
