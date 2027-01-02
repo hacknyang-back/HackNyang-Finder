@@ -8,6 +8,7 @@ mod view;
 use crate::{engine::*, find::*, list::*, scan::wide, seal, shell::*};
 use paint::{Forced, Theme};
 pub use paint::{clean, tricky};
+pub use say::stamp as stamp_words;
 use seek::*;
 use std::{
     cell::{Cell, RefCell},

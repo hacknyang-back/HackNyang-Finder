@@ -43,6 +43,14 @@ pub fn moment(t: i64, now: i64) -> String {
     let s = local(t);
     format!("{} {:02}:{:02}", day(t, now), s.wHour, s.wMinute)
 }
+/// 보관함 안의 폴더 이름. 파일 이름에 쓸 수 있는 글자만 쓴다.
+pub fn stamp(t: i64) -> String {
+    let s = local(t);
+    format!(
+        "{}-{:02}-{:02} {:02}시 {:02}분",
+        s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute
+    )
+}
 pub fn size(n: u64) -> String {
     let (mut v, mut u) = (n as f64, 0);
     while v >= 1024. && u < 4 {

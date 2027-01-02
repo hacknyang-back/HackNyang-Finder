@@ -14,7 +14,42 @@ static ComPtr<IDataObject> data(const wchar_t* path){
     }
     return d;
 }
+// 휴지통에 들어가지 않고 지워질 파일이면 시작하기 전에 거절한다.
+struct Bin:IFileOperationProgressSink{
+    LONG n=1;bool refused=false,kept=false;
+    STDMETHODIMP QueryInterface(REFIID r,void** o)override{if(r==IID_IUnknown||r==__uuidof(IFileOperationProgressSink)){*o=this;AddRef();return S_OK;}*o=nullptr;return E_NOINTERFACE;}
+    STDMETHODIMP_(ULONG) AddRef()override{return ++n;}
+    STDMETHODIMP_(ULONG) Release()override{return --n;}
+    STDMETHODIMP PreDeleteItem(DWORD f,IShellItem*)override{if(f&TSF_DELETE_RECYCLE_IF_POSSIBLE)return S_OK;refused=true;return E_ABORT;}
+    STDMETHODIMP PostDeleteItem(DWORD,IShellItem*,HRESULT r,IShellItem* made)override{kept=SUCCEEDED(r)&&made;return S_OK;}
+    STDMETHODIMP StartOperations()override{return S_OK;}
+    STDMETHODIMP FinishOperations(HRESULT)override{return S_OK;}
+    STDMETHODIMP PreRenameItem(DWORD,IShellItem*,LPCWSTR)override{return E_ABORT;}
+    STDMETHODIMP PostRenameItem(DWORD,IShellItem*,LPCWSTR,HRESULT,IShellItem*)override{return S_OK;}
+    STDMETHODIMP PreMoveItem(DWORD,IShellItem*,IShellItem*,LPCWSTR)override{return E_ABORT;}
+    STDMETHODIMP PostMoveItem(DWORD,IShellItem*,IShellItem*,LPCWSTR,HRESULT,IShellItem*)override{return S_OK;}
+    STDMETHODIMP PreCopyItem(DWORD,IShellItem*,IShellItem*,LPCWSTR)override{return E_ABORT;}
+    STDMETHODIMP PostCopyItem(DWORD,IShellItem*,IShellItem*,LPCWSTR,HRESULT,IShellItem*)override{return S_OK;}
+    STDMETHODIMP PreNewItem(DWORD,IShellItem*,LPCWSTR)override{return E_ABORT;}
+    STDMETHODIMP PostNewItem(DWORD,IShellItem*,LPCWSTR,LPCWSTR,DWORD,HRESULT,IShellItem*)override{return S_OK;}
+    STDMETHODIMP UpdateProgress(UINT,UINT)override{return S_OK;}
+    STDMETHODIMP ResetTimer()override{return S_OK;}
+    STDMETHODIMP PauseTimer()override{return S_OK;}
+    STDMETHODIMP ResumeTimer()override{return S_OK;}
+};
 extern "C" {
+// 파일 하나를 휴지통으로. 1 보냄, 2 휴지통에 들어갈 수 없어 하지 않음, 0 실패.
+int fs_recycle(const wchar_t* path) noexcept {
+    ComPtr<IFileOperation> op;ComPtr<IShellItem> item;Bin sink;
+    if(FAILED(CoCreateInstance(CLSID_FileOperation,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&op))))return 0;
+    // 확인 창을 띄우지 않는 대신 감시자가 영구 삭제를 막는다.
+    if(FAILED(op->SetOperationFlags(FOF_ALLOWUNDO|FOF_NO_UI|FOFX_RECYCLEONDELETE|FOFX_EARLYFAILURE|FOFX_ADDUNDORECORD)))return 0;
+    if(FAILED(SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(&item))))return 0;
+    if(FAILED(op->DeleteItem(item.Get(),&sink)))return 0;
+    HRESULT r=op->PerformOperations();
+    if(sink.refused)return 2;
+    return SUCCEEDED(r)&&sink.kept;
+}
 // 폴더를 고른다. 1 고름, 0 취소.
 int fs_pick(HWND owner,const wchar_t* title,wchar_t* out,UINT size) noexcept {
     ComPtr<IFileOpenDialog> d;
