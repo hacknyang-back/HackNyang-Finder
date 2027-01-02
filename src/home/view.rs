@@ -53,6 +53,7 @@ pub fn create(h: HWND) {
     };
     for (s, n) in [
         ("찾기", id::TAB_FIND),
+        ("정리", id::TAB_NEAT),
         ("전문가", id::TAB_EXPERT),
         ("설정", id::TAB_SETTINGS),
     ] {
@@ -92,6 +93,7 @@ pub fn create(h: HWND) {
     for (name, n, owner) in [
         ("찾은 파일", id::LIST, true),
         ("찾을 폴더", id::ROOTS, false),
+        ("정리 목록", id::N_LIST, true),
     ] {
         let l = make(
             WC_LISTVIEWW,
@@ -149,6 +151,29 @@ pub fn create(h: HWND) {
     button("못 읽은 문서 보기", push, id::UNREAD);
     button("목록 지우기", push, id::CLEAR);
     button("도움말", push, id::HELP);
+    label("", id::N_HEAD);
+    label("", id::N_LINE);
+    label("", id::N_WILL);
+    for (s, n) in [
+        ("다운로드 살펴보기", id::N_DOWN),
+        ("다른 폴더", id::N_DIR),
+        ("", id::N_CARDS[0]),
+        ("", id::N_CARDS[1]),
+        ("", id::N_CARDS[2]),
+        ("", id::N_CARDS[3]),
+        ("이어서", id::N_RESUME),
+        ("되돌리기", id::N_UNDO),
+        ("보관함 비우기", id::N_EMPTY),
+        ("보관함 폴더 열기", id::N_OPEN),
+        ("지난 정리와 보관함", id::N_PAST),
+        ("모두 빼기", id::N_ALL),
+        ("치우기", id::N_GO),
+        ("그만하기", id::N_STOP),
+        ("확인", id::N_OK),
+        ("뒤로", id::N_BACK),
+    ] {
+        button(s, push, n);
+    }
     label(
         &format!(
             "파인더 {} · HackNyang Finder\n예전 이름: 검색냥 · Apache-2.0",
@@ -158,12 +183,12 @@ pub fn create(h: HWND) {
     );
 }
 
-struct Plan<'a> {
+pub struct Plan<'a> {
     a: &'a App,
     shown: RefCell<Vec<i32>>,
 }
 impl Plan<'_> {
-    fn put(&self, id: i32, r: Area) {
+    pub fn put(&self, id: i32, r: Area) {
         self.shown.borrow_mut().push(id);
         let p = self.a.pixels(r);
         unsafe {
@@ -245,7 +270,7 @@ impl App {
                     DeleteObject(f);
                 }
                 let images = ImageList_Create(1, (ROW * k) as i32, ILC_COLOR, 1, 1);
-                for l in [id::LIST, id::ROOTS] {
+                for l in [id::LIST, id::ROOTS, id::N_LIST] {
                     SendMessageW(
                         self.ctl(l),
                         LVM_SETIMAGELIST,
@@ -259,7 +284,7 @@ impl App {
                 while !c.is_null() {
                     let f = match GetDlgCtrlID(c) {
                         id::EDIT => edit,
-                        id::TITLE => title,
+                        id::TITLE | id::N_HEAD => title,
                         id::S1 | id::S2 | id::S3 | id::S4 => head,
                         _ => body,
                     };
@@ -300,7 +325,7 @@ impl App {
                 (&raw const caption).cast(),
                 4,
             );
-            for l in [id::LIST, id::ROOTS] {
+            for l in [id::LIST, id::ROOTS, id::N_LIST] {
                 let h = self.ctl(l);
                 SetWindowTheme(
                     h,
@@ -478,7 +503,8 @@ impl App {
         let y = self.top();
         if !self.small.get() && !matches!(self.page.get(), Page::Welcome | Page::Key) {
             p.put(id::TAB_FIND, area(16., 8., 76., 36.));
-            p.put(id::TAB_EXPERT, area(96., 8., 88., 36.));
+            p.put(id::TAB_NEAT, area(96., 8., 76., 36.));
+            p.put(id::TAB_EXPERT, area(176., 8., 88., 36.));
             p.put(id::TAB_SETTINGS, area(w - 92., 8., 76., 36.));
         }
         match self.page.get() {
@@ -537,6 +563,10 @@ impl App {
                 p.put(id::KEY, area((w - 160.) / 2., y + 130., 160., 38.));
                 p.put(id::AUTO, area((w - 230.) / 2., y + 192., 230., 36.));
                 p.put(id::READY, area((w - 180.) / 2., y + 256., 180., 46.));
+            }
+            Page::Neat => {
+                self.arrange_neat(&p, w, y, h);
+                self.fit_column(id::N_LIST)
             }
             Page::Settings => {
                 // 배율 200%의 낮은 화면에도 다 들어가게 두 단으로 나눈다.
@@ -615,14 +645,11 @@ impl App {
                 c = GetWindow(c, GW_HWNDNEXT);
             }
         }
-        self.set(
-            id::TITLE,
-            if self.page.get() == Page::Key {
-                "준비됐어요"
-            } else {
-                "어디에서 찾을까요?"
-            },
-        );
+        match self.page.get() {
+            Page::Key => self.set(id::TITLE, "준비됐어요"),
+            Page::Welcome => self.set(id::TITLE, "어디에서 찾을까요?"),
+            _ => (),
+        }
         unsafe {
             InvalidateRect(self.h, null(), 0);
         }
@@ -835,6 +862,10 @@ impl App {
                 self.draw_note(c, w, h)
             }
             Page::Key => self.draw_note(c, w, h),
+            Page::Neat => {
+                self.draw_neat(c, w, y, h);
+                self.draw_note(c, w, h)
+            }
             Page::Settings => {
                 c.line(0., y - 0.5, w, y - 0.5, t.line, 1.);
                 self.draw_note(c, w, h)
@@ -913,7 +944,7 @@ impl App {
             let n = &*(l as *const NMHDR);
             let id = n.idFrom as i32;
             match n.code {
-                NM_CUSTOMDRAW if id == id::LIST || id == id::ROOTS => {
+                NM_CUSTOMDRAW if matches!(id, id::LIST | id::ROOTS | id::N_LIST) => {
                     let d = &*(l as *const NMLVCUSTOMDRAW);
                     match d.nmcd.dwDrawStage {
                         CDDS_PREPAINT => (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as _,
@@ -964,6 +995,36 @@ impl App {
                         w.truncate(d.item.cchTextMax as usize - 1);
                         w.push(0);
                         std::ptr::copy_nonoverlapping(w.as_ptr(), d.item.pszText, w.len());
+                    }
+                    0
+                }
+                LVN_GETDISPINFOW if id == id::N_LIST => {
+                    let d = &mut *(l as *mut NMLVDISPINFOW);
+                    if d.item.mask & LVIF_TEXT != 0 && d.item.cchTextMax > 0 {
+                        let s = self.neat_spoken(d.item.iItem as usize);
+                        let mut w = s.encode_utf16().collect::<Vec<_>>();
+                        w.truncate(d.item.cchTextMax as usize - 1);
+                        w.push(0);
+                        std::ptr::copy_nonoverlapping(w.as_ptr(), d.item.pszText, w.len());
+                    }
+                    0
+                }
+                LVN_ITEMCHANGED if id == id::N_LIST => {
+                    let d = &*(l as *const NMLISTVIEW);
+                    if (d.uNewState ^ d.uOldState) & LVIS_SELECTED != 0 {
+                        // 고른 줄에 따라 아래 버튼이 달라진다.
+                        PostMessageW(self.h, neat::NEAT, 0, 0);
+                    }
+                    0
+                }
+                NM_CLICK | NM_DBLCLK if id == id::N_LIST => {
+                    let a = &*(l as *const NMITEMACTIVATE);
+                    if a.iItem >= 0 {
+                        if (a.ptAction.x as f32) < 48. * self.scale.get() {
+                            self.neat_toggle(a.iItem as usize)
+                        } else if n.code == NM_DBLCLK {
+                            self.queue(act::N_REVEAL)
+                        }
                     }
                     0
                 }
@@ -1027,6 +1088,9 @@ impl App {
                     },
                 );
             }
+            if id == id::N_LIST {
+                return self.neat_row(&c, n, w, picked, focused);
+            }
             let roots = self.shared().roots();
             let Some(r) = roots.get(n) else { return };
             let (text, soft) = if picked && t.contrast {
@@ -1067,7 +1131,10 @@ impl App {
         let t = self.theme.get();
         let k = self.scale.get();
         let (w, ht) = (d.rc.right - d.rc.left, d.rc.bottom - d.rc.top);
-        let tab = matches!(id, id::TAB_FIND | id::TAB_EXPERT | id::TAB_SETTINGS);
+        let tab = matches!(
+            id,
+            id::TAB_FIND | id::TAB_NEAT | id::TAB_EXPERT | id::TAB_SETTINGS
+        );
         let chip = id::CHIPS.contains(&id);
         let back = t.back;
         // 배경도 한 번에 그려 깜빡이지 않는다.
@@ -1082,7 +1149,9 @@ impl App {
         let on = if tab {
             matches!(
                 (id, self.page.get()),
-                (id::TAB_FIND, Page::Find) | (id::TAB_SETTINGS, Page::Settings)
+                (id::TAB_FIND, Page::Find)
+                    | (id::TAB_NEAT, Page::Neat)
+                    | (id::TAB_SETTINGS, Page::Settings)
             )
         } else {
             unsafe { SendMessageW(h, BM_GETCHECK, 0, 0) == 1 }
@@ -1111,7 +1180,25 @@ impl App {
             }
             return;
         }
-        let strong = matches!(id, id::START | id::READY);
+        if let Some(n) = id::N_CARDS.iter().position(|c| *c == id) {
+            let (head, low) = text.split_once('\n').unwrap_or((&text, ""));
+            c.frame(
+                all,
+                12.,
+                if hot || down { t.hover } else { t.field },
+                if focus { t.accent } else { t.line },
+                if focus { 2. } else { 1. },
+            );
+            let kind = [Kind::Document, Kind::Folder, Kind::Program, Kind::Video][n];
+            let y = (ht - 52.) / 2.;
+            c.kind(kind, 18., y + 9., &t, None);
+            c.text(head, area(68., y, w - 80., 26.), &ink(17., t.text).bold());
+            c.text(low, area(68., y + 28., w - 80., 22.), &ink(15., t.soft));
+            return;
+        }
+        let off = d.uItemState & CDIS_DISABLED != 0;
+        let strong = matches!(id, id::START | id::READY | id::N_GO | id::N_RESUME)
+            || id == id::N_UNDO && self.page.get() == Page::Neat && self.undo_first();
         let (fill, line, paint) = if strong {
             (t.accent, 0, t.on_accent)
         } else if (chip || tab) && on {
@@ -1133,6 +1220,7 @@ impl App {
         } else {
             (if hot || down { t.hover } else { t.field }, t.line, t.text)
         };
+        let paint = if off { t.line } else { paint };
         c.frame(all, if chip { 16. } else { 8. }, fill, line, 1.);
         if focus {
             // 강조색 위에서도 보이도록 안쪽에 한 줄 더 긋는다.

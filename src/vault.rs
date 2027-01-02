@@ -215,13 +215,19 @@ impl Job {
     }
     /// 기록보다 실제 자리를 믿는다. 옮긴 직후 꺼졌으면 기록이 한 줄 늦을 수 있다.
     fn settle(&mut self) {
-        for (s, m) in self.steps.iter_mut().zip(&self.plan.moves) {
-            *s = match *s {
-                Step::Wait if at(&m.to, m.mark.id) => Step::Moved,
-                Step::Moved if self.back && at(&m.from, m.mark.id) => Step::Back,
-                s => s,
-            }
+        for n in self.late() {
+            self.take(n)
         }
+    }
+    /// 실제로는 끝났는데 아직 적지 못한 줄.
+    fn late(&self) -> Vec<Note> {
+        let both = self.steps.iter().zip(&self.plan.moves).enumerate();
+        both.filter_map(|(i, (s, m))| match s {
+            Step::Wait if at(&m.to, m.mark.id) => Some(Note::Done(i as _)),
+            Step::Moved if self.back && at(&m.from, m.mark.id) => Some(Note::Undone(i as _)),
+            _ => None,
+        })
+        .collect()
     }
 }
 
@@ -278,7 +284,6 @@ fn read(dir: &Path, seal: &Seal, stamp: u64) -> io::Result<Option<Job>> {
     }
     Ok(job.map(|mut j| {
         (j.seq, j.len) = (seq, len);
-        j.settle();
         j
     }))
 }
@@ -297,7 +302,10 @@ pub fn past(dir: &Path, seal: &Seal) -> (Vec<Job>, usize) {
     let jobs = stamps
         .into_iter()
         .filter_map(|s| match read(dir, seal, s) {
-            Ok(Some(j)) => Some(j),
+            Ok(Some(mut j)) => {
+                j.settle();
+                Some(j)
+            }
             _ => {
                 bad += 1;
                 None
@@ -608,12 +616,17 @@ impl<'a> Work<'a> {
             stamp,
             seq: job.seq,
         };
-        Ok(Self {
+        let mut w = Self {
             log,
             job,
             pins: Pins::default(),
             path,
-        })
+        };
+        // 늦은 줄을 먼저 적는다. 적지 않으면 일을 끝낸 뒤에 기록과 실제가 달라진다.
+        for n in w.job.late() {
+            w.note(n)?
+        }
+        Ok(w)
     }
     fn note(&mut self, n: Note) -> io::Result<()> {
         self.log.add(&n)?;

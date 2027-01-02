@@ -10,18 +10,6 @@ def ok(name, fn):
     except Exception as e: out.append((name, '실패', f'{type(e).__name__}: {e}'[:400]))
     print(out[-1][1], name, out[-1][2], f'({time.perf_counter()-t:.1f}s)', flush=True)
 def names(rows): return [r.split(', ')[0] for r in rows]
-def dialog(f):
-    """파인더가 띄운 물음 창."""
-    hit = []
-    @C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
-    def cb(h, _):
-        pid = W.DWORD(); u.GetWindowThreadProcessId(h, C.byref(pid))
-        b = C.create_unicode_buffer(64); u.GetClassNameW(h, b, 64)
-        if pid.value == f.p.pid and b.value == '#32770' and u.IsWindowVisible(h): hit.append(h)
-        return 1
-    u.EnumWindows(cb, 0)
-    return hit and hit[0]
-def answer(f, n): h = until(lambda: dialog(f), '물음 창'); u.PostMessageW(h, 0x466, 1000+n, 0); until(lambda: not dialog(f), '물음 창 닫기')
 def start(f):
     until(lambda: f.seen(47), '첫 화면'); f.click(47); until(lambda: f.seen(52), '단축키 화면'); f.click(52); until(lambda: f.seen(LIST), '목록')
 def quiet(f, q): f.type(q); time.sleep(.6); return f.rows()
@@ -104,4 +92,4 @@ def main():
     ok('남은 프로세스 없음', child)
     (L/'result.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf8')
     print(sum(o[1] == '통과' for o in out), '통과', sum(o[1] == '실패' for o in out), '실패')
-main()
+if __name__ == '__main__': main()

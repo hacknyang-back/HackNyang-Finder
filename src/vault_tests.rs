@@ -285,7 +285,8 @@ fn broken_journals_are_cut_not_trusted() {
     // 어디에서 잘려도 실제로 옮긴 셋을 모두 알아보고 되돌린다.
     for cut in (first..whole.len()).step_by(37) {
         fs::write(&path, &whole[..cut]).unwrap();
-        let j = read(&c.store, &c.seal, stamp).unwrap().unwrap();
+        let mut j = read(&c.store, &c.seal, stamp).unwrap().unwrap();
+        j.settle();
         assert_eq!(j.moved(), 3, "{cut}");
     }
     fs::write(&path, &whole[..first + 30]).unwrap();
@@ -337,5 +338,52 @@ fn recycle_bin_only() {
     } else {
         assert_eq!(bin(&p), Err(Why::Bin));
         assert!(p.exists())
+    }
+}
+
+/// 파일은 옮겼는데 그 줄을 적기 전에 꺼진 경우. 이어서 끝낸 뒤의 기록도 실제와 같아야 한다.
+#[test]
+fn a_kill_between_move_and_record_is_remembered() {
+    let c = case();
+    for n in ["가.exe", "나.exe", "다.exe"] {
+        c.write(&format!("받은 것/{n}"), n);
+    }
+    let mut w = c.work(c.plan(&["가.exe", "나.exe", "다.exe"], None));
+    w.run(&Control::default(), &mut quiet).unwrap();
+    let stamp = w.job.stamp;
+    drop(w);
+    let path = file(&c.store, stamp);
+    let ran = fs::read(&path).unwrap();
+    let ends = |raw: &[u8]| {
+        let (mut v, mut at) = (vec![], 0);
+        while at < raw.len() {
+            at += 4 + u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
+            v.push(at)
+        }
+        v
+    };
+    // 옮기기: 셋 다 옮겨졌는데 기록은 어디에서든 끊길 수 있다.
+    for cut in &ends(&ran)[1..] {
+        fs::write(&path, &ran[..*cut]).unwrap();
+        let mut w = Work::again(&c.store, &c.seal, stamp).unwrap();
+        w.run(&Control::default(), &mut quiet).unwrap();
+        drop(w);
+        let j = &past(&c.store, &c.seal).0[0];
+        assert!(j.moved() == 3 && !j.stuck(), "{cut}");
+    }
+    fs::write(&path, &ran).unwrap();
+    let mut w = Work::again(&c.store, &c.seal, stamp).unwrap();
+    w.undo(&Control::default(), &mut quiet).unwrap();
+    drop(w);
+    // 되돌리기: 셋 다 제자리에 있는데 기록이 끊겼다.
+    let back = fs::read(&path).unwrap();
+    for cut in ends(&back).into_iter().filter(|n| *n > ran.len()) {
+        fs::write(&path, &back[..cut]).unwrap();
+        let mut w = Work::again(&c.store, &c.seal, stamp).unwrap();
+        w.undo(&Control::default(), &mut quiet).unwrap();
+        drop(w);
+        let j = &past(&c.store, &c.seal).0[0];
+        assert_eq!((j.moved(), j.count(|s| s == Step::Back)), (0, 3), "{cut}");
+        assert!(!j.stuck());
     }
 }

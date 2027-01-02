@@ -10,7 +10,7 @@ use std::path::Path;
 pub const ROW: f32 = 58.;
 
 /// 긴 이름은 가운데를 줄인다. 끝의 번호와 확장자가 보여야 고를 수 있다.
-fn middle(s: &str, size: f32, bold: bool, w: f32) -> String {
+pub fn middle(s: &str, size: f32, bold: bool, w: f32) -> String {
     if width(s, size, bold) <= w {
         return s.into();
     }
