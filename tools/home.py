@@ -2,7 +2,7 @@
 import ctypes as C, ctypes.wintypes as W, struct, subprocess, time, zlib
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
-EXE = ROOT/'target/release/HackNyangFinder.exe'
+EXE = Path(__import__("os").environ.get("FINDER_EXE", ROOT/"target/release/HackNyangFinder.exe"))
 u, k, g = C.WinDLL('user32'), C.WinDLL('kernel32'), C.WinDLL('gdi32')
 u.SetProcessDpiAwarenessContext(C.c_void_p(-4))
 P = C.c_void_p
@@ -97,3 +97,15 @@ class Finder:
         self.p.wait(10)
     def __enter__(self): return self
     def __exit__(self, *_): self.kill()
+def dialog(f):
+    """파인더가 띄운 물음 창."""
+    hit = []
+    @C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, _):
+        pid = W.DWORD(); u.GetWindowThreadProcessId(h, C.byref(pid))
+        b = C.create_unicode_buffer(64); u.GetClassNameW(h, b, 64)
+        if pid.value == f.p.pid and b.value == '#32770' and u.IsWindowVisible(h): hit.append(h)
+        return 1
+    u.EnumWindows(cb, 0)
+    return hit and hit[0]
+def answer(f, n): h = until(lambda: dialog(f), '물음 창'); u.PostMessageW(h, 0x466, 1000+n, 0); until(lambda: not dialog(f), '물음 창 닫기')

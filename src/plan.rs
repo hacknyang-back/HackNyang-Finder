@@ -47,7 +47,7 @@ pub fn streams_ok(f: &File) -> bool {
             == [58, 58, 36, 68, 65, 84, 65]
 }
 
-fn restricted(r: &Entry) -> bool {
+pub fn restricted(r: &Entry) -> bool {
     managed(&r.path)
         || matches!(
             r.ext.as_str(),
@@ -128,15 +128,15 @@ pub fn eligible(r: &Entry) -> Result<(), &'static str> {
 }
 
 #[derive(Default)]
-struct Groups {
-    same: Vec<Vec<usize>>,
-    bad: HashSet<usize>,
+pub struct Groups {
+    pub same: Vec<Vec<usize>>,
+    pub bad: HashSet<usize>,
     empty: Vec<usize>,
     aliases: Vec<usize>,
     single: Vec<usize>,
 }
 
-fn group(
+pub fn group(
     rows: &Rows,
     found: &[usize],
     c: &Control,

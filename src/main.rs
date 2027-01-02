@@ -19,13 +19,13 @@ mod scan;
 mod seal;
 mod shell;
 mod space;
+mod tidy;
 mod ui;
+mod vault;
 mod visual;
 
 #[cfg(test)]
 mod check;
-#[cfg(test)]
-mod vault;
 
 fn main() {
     let mut args = std::env::args_os().skip(1);

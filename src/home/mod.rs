@@ -1,4 +1,5 @@
 //! 파인더의 창. 단축키로 부르는 작은 창과 아이콘으로 켠 창이 같은 창 하나를 나눠 쓴다.
+mod neat;
 mod paint;
 mod rows;
 mod say;
@@ -8,6 +9,7 @@ mod view;
 use crate::{engine::*, find::*, list::*, scan::wide, seal, shell::*};
 use paint::{Forced, Theme};
 pub use paint::{clean, tricky};
+pub use say::stamp as stamp_words;
 use seek::*;
 use std::{
     cell::{Cell, RefCell},
@@ -22,8 +24,8 @@ use windows_sys::{
         Graphics::{Dwm::*, Gdi::*},
         System::{LibraryLoader::*, Ole::*, Threading::*},
         UI::{
-            Controls::*, HiDpi::*, Input::Ime::*, Input::KeyboardAndMouse::*, Shell::*,
-            WindowsAndMessaging::*,
+            Accessibility::NotifyWinEvent, Controls::*, HiDpi::*, Input::Ime::*,
+            Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*,
         },
     },
     core::w,
@@ -43,6 +45,7 @@ pub mod id {
     pub const CHIPS: [i32; 5] = [20, 21, 22, 23, 24];
     pub const SORT: i32 = 25;
     pub const TAB_FIND: i32 = 30;
+    pub const TAB_NEAT: i32 = 31;
     pub const TAB_EXPERT: i32 = 32;
     pub const TAB_SETTINGS: i32 = 33;
     pub const PLACES: [i32; 4] = [40, 41, 42, 43];
@@ -67,6 +70,20 @@ pub mod id {
     pub const HELP: i32 = 79;
     pub const UNREAD: i32 = 80;
     pub const AGAIN: i32 = 81;
+    pub const N_DIR: i32 = 140;
+    pub const N_DOWN: i32 = 141;
+    pub const N_CARDS: [i32; 4] = [142, 143, 144, 145];
+    pub const N_PAST: i32 = 146;
+    pub const N_BACK: i32 = 147;
+    pub const N_GO: i32 = 148;
+    pub const N_ALL: i32 = 149;
+    pub const N_STOP: i32 = 150;
+    pub const N_RESUME: i32 = 151;
+    pub const N_UNDO: i32 = 152;
+    pub const N_EMPTY: i32 = 153;
+    pub const N_OPEN: i32 = 154;
+    pub const N_OK: i32 = 155;
+    pub const N_LIST: i32 = 160;
     /// 화면의 글. 화면 읽기 프로그램이 읽도록 표준 글 상자를 쓴다.
     pub const TITLE: i32 = 200;
     pub const LEAD: i32 = 201;
@@ -77,6 +94,9 @@ pub mod id {
     pub const S4: i32 = 206;
     pub const ABOUT: i32 = 207;
     pub const SIZE: i32 = 208;
+    pub const N_HEAD: i32 = 210;
+    pub const N_LINE: i32 = 211;
+    pub const N_WILL: i32 = 212;
 }
 pub mod act {
     pub const OPEN: i32 = 100;
@@ -94,6 +114,8 @@ pub mod act {
     pub const X: i32 = 114;
     pub const SORTS: i32 = 120;
     pub const KEYS: i32 = 130;
+    pub const N_TOGGLE: i32 = 161;
+    pub const N_REVEAL: i32 = 162;
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,6 +123,7 @@ enum Page {
     Welcome,
     Key,
     Find,
+    Neat,
     Settings,
 }
 
@@ -114,6 +137,10 @@ struct Settings {
     close: u8,
     opened: Opened,
     sort: u8,
+    /// 정리할 폴더. 고르지 않았으면 다운로드다.
+    tidy: Option<PathBuf>,
+    /// OneDrive 안내를 본 것. 1은 나누기, 2는 보관함.
+    cloud_told: u8,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -124,6 +151,8 @@ impl Default for Settings {
             close: 0,
             opened: Opened::default(),
             sort: 0,
+            tidy: None,
+            cloud_told: 0,
         }
     }
 }
@@ -144,6 +173,8 @@ struct App {
     engine: Engine,
     seeker: Seeker,
     peeker: Peeker,
+    neat: neat::Neat,
+    table: RefCell<neat::Table>,
     set: RefCell<Settings>,
     places: Places,
     ask: RefCell<Arc<Ask>>,
@@ -600,7 +631,8 @@ impl App {
             items.push((act::WINDOW, "창으로 크게 보기".into(), false))
         }
         items.extend([
-            (id::TAB_SETTINGS, "설정".to_string(), false),
+            (id::TAB_NEAT, "정리".to_string(), false),
+            (id::TAB_SETTINGS, "설정".into(), false),
             (id::TAB_EXPERT, "전문가 창 열기".into(), false),
             (id::HELP, "도움말".into(), false),
         ]);
@@ -725,6 +757,7 @@ impl App {
             Page::Welcome => id::START,
             Page::Key => id::READY,
             Page::Settings => id::ROOTS,
+            Page::Neat => self.neat_focus(),
         };
         unsafe {
             SetFocus(self.ctl(target));
@@ -744,6 +777,10 @@ impl App {
         }
         if !self.set.borrow().ready {
             return self.window(Page::Welcome);
+        }
+        // 하다 만 정리는 한 번만 먼저 알린다. 찾기를 계속 가로막지 않는다.
+        if self.neat_stuck() && self.page.get() != Page::Neat {
+            return self.open_neat();
         }
         unsafe {
             SetWindowTextW(self.ctl(id::EDIT), null());
@@ -769,6 +806,9 @@ impl App {
         self.page.set(p);
         if p == Page::Settings {
             self.fill_settings()
+        }
+        if p == Page::Neat {
+            self.fill_neat()
         }
         self.arrange();
         unsafe {
@@ -1018,6 +1058,8 @@ impl App {
                 if what == act::CLOSE && page == Page::Settings {
                     self.go(Page::Find);
                     self.focus()
+                } else if what == act::CLOSE && page == Page::Neat {
+                    self.neat_back()
                 } else {
                     self.close()
                 }
@@ -1049,6 +1091,8 @@ impl App {
                 self.seek(true);
                 self.focus()
             }
+            id::TAB_NEAT => self.open_neat(),
+            id::N_DIR..=id::N_OK | act::N_TOGGLE | act::N_REVEAL => self.neat_act(what),
             id::TAB_EXPERT => self.expert(),
             id::TAB_SETTINGS => {
                 self.window(Page::Settings);
@@ -1143,7 +1187,7 @@ impl App {
             id::CLEAR => {
                 let sure = self.choose(
                     "목록을 지울까요?",
-                    "파인더가 기억한 파일 이름, 문서 글자, 최근에 연 기록을 지워요. 내 파일은 그대로 있어요.",
+                    "파인더가 기억한 파일 이름, 문서 글자, 최근에 연 기록을 지워요. 내 파일은 그대로 있어요.\n\n정리를 되돌리는 데 필요한 기록은 남겨 둬요.",
                     &["그대로 두기", "목록 지우기"],
                 );
                 if sure == Some(1) {
@@ -1235,6 +1279,8 @@ impl App {
                 }
                 self.queue(if ctrl { act::REVEAL } else { act::OPEN })
             }
+            VK_RETURN if at == id::N_LIST => self.queue(act::N_REVEAL),
+            VK_SPACE if at == id::N_LIST => self.queue(act::N_TOGGLE),
             VK_RETURN => unsafe {
                 SendMessageW(GetFocus(), BM_CLICK, 0, 0);
             },
@@ -1459,7 +1505,7 @@ pub fn run(args: Vec<std::ffi::OsString>) {
         let s = engine.shared.clone();
         let app: &'static App = Box::leak(Box::new(App {
             h,
-            dir,
+            dir: dir.clone(),
             behind,
             forced,
             small: Cell::new(false),
@@ -1470,7 +1516,9 @@ pub fn run(args: Vec<std::ffi::OsString>) {
             brushes: Cell::new([null_mut(); 2]),
             images: Cell::new(0),
             seeker: Seeker::new(h as usize, s.clone()),
-            peeker: Peeker::new(h as usize, s),
+            peeker: Peeker::new(h as usize, s.clone()),
+            neat: neat::Neat::new(h as usize, &dir, s),
+            table: Default::default(),
             engine,
             places: Places::now(),
             ask: Default::default(),
@@ -1537,6 +1585,7 @@ pub fn run(args: Vec<std::ffi::OsString>) {
         }
         UnregisterHotKey(h, 1);
         // 엔진이 목록을 디스크에 남길 때까지 기다린 뒤 끝낸다.
+        app.neat.stop();
         let e = &app.engine as *const Engine as *mut Engine;
         (*e).stop();
         paint::close();
@@ -1585,7 +1634,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 let edit = m == WM_CTLCOLOREDIT;
                 let soft = matches!(
                     GetDlgCtrlID(l as _),
-                    id::LEAD | id::NOTE | id::ABOUT | id::SIZE
+                    id::LEAD | id::NOTE | id::ABOUT | id::SIZE | id::N_LINE
                 );
                 SetTextColor(w as _, Theme::gdi(if soft { t.soft } else { t.text }));
                 SetBkColor(w as _, Theme::gdi(if edit { t.field } else { t.back }));
@@ -1628,6 +1677,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             }
             WM_HOTKEY => a.summon(),
             CHANGED => a.news(),
+            neat::NEAT => a.neat_news(),
             FOUND => a.answer(),
             PEEKED => {
                 if let Some(p) = a.peeker.take() {
