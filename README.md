@@ -43,7 +43,7 @@
 
 **Windows x64 · 08 공개 시험판 v0.5.0-preview.1 · 영상 비교 포함**
 
-[사용 안내](START.md) · [개발 일지](DEV_LOG.md) · [시험 결과와 제한](CHECK08.md) · [빌드 방법](BUILD.md) · [변경 기록](CHANGELOG.md)
+[사용 안내](docs/history/START08.md) · [개발 일지](docs/history/DEV_LOG.md) · [시험 결과와 제한](docs/history/CHECK08.md) · [빌드 방법](docs/history/BUILD08.md) · [변경 기록](CHANGELOG.md)
 
 1. **찾기**　폴더를 등록하고 이름이나 초성을 입력하세요. `ㄷㅋ`로 도커를 찾습니다. 자주 쓰는 파일은 **Ctrl+I**로 즐겨찾기에 넣고 **Ctrl+Shift+I**로 다시 봅니다.
 2. **모으기**　검색 결과나 가상 모음에서 필요한 자료를 고르고 **Ctrl+D**를 누르세요. **Ctrl+Shift+D**로 서랍을 열고 제외할 해설과 빠진 그림을 확인합니다. 자주 쓰는 서랍은 ★로 표시하세요.
@@ -62,7 +62,7 @@
 
 ## 시작하기
 
-[GitHub 시험판과 변경 내역](https://github.com/hacknyang-back/HackNyang-Finder/releases/tag/v0.5.0-preview.1)에서 Windows x64 ZIP과 SHA256SUMS.txt를 함께 받으세요. **서명이 없는 공개 시험판**입니다. [해시 확인](START.md) 후 새 폴더에 압축을 전부 풀고 `HackNyangFinder.exe`를 실행하세요. 기존 설치 폴더는 유지하세요. Windows 10, 실제 외장 장치 교체, 전체 배율과 실제 입력기 검증은 [정식판 조건](ROADMAP.md)에 남아 있습니다.
+[GitHub 시험판과 변경 내역](https://github.com/hacknyang-back/HackNyang-Finder/releases/tag/v0.5.0-preview.1)에서 Windows x64 ZIP과 SHA256SUMS.txt를 함께 받으세요. **서명이 없는 공개 시험판**입니다. [해시 확인](docs/history/START08.md) 후 새 폴더에 압축을 전부 풀고 `HackNyangFinder.exe`를 실행하세요. 기존 설치 폴더는 유지하세요. Windows 10, 실제 외장 장치 교체, 전체 배율과 실제 입력기 검증은 [정식판 조건](ROADMAP.md)에 남아 있습니다.
 
 | 단축키 | 동작 |
 |---|---|
@@ -121,9 +121,9 @@ Ctrl을 누른 채 두 파일을 고른 다음 **그림 비교 → 나란히 보
 - 선택한 로컬 폴더만 검사합니다. 창을 닫으면 검색용 색인이 사라집니다. 경로를 직접 복사하면 클립보드에 남을 수 있습니다.
 - HWPX, DOCX, 일부 PDF와 HWP 5.x에서 본문을 찾습니다. 한컴 저장 기록이 있는 공개 자료는 **HWP 1건과 HWPX 1건**에서만 확인했습니다. 스캔한 그림 속 글자는 검색하지 않습니다.
 - 그림은 PNG와 JPEG를 지원합니다. 영상은 **일반 H.264 MP4, 파일당 64MiB 이하, 1초부터 최대 1시간**까지입니다. 미디어 기능과 파일 구조에 따라 읽지 못할 수 있습니다.
-- **NOT RUN** 항목에는 Windows 10, 실기 전 배율과 한글 입력기 타이핑, 장시간 실강의, 별도 볼륨 이관이 있습니다. [전체 시험표](REPORT.md)에서 실제 시험과 모의 시험을 구분했습니다.
+- **NOT RUN** 항목에는 Windows 10, 실기 전 배율과 한글 입력기 타이핑, 장시간 실강의, 별도 볼륨 이관이 있습니다. [전체 시험표](docs/history/REPORT.md)에서 실제 시험과 모의 시험을 구분했습니다.
 
-[변경 기록](CHANGELOG.md) · [로드맵](ROADMAP.md) · [개발 기록](STATUS.md) · [개발자용 빌드와 시험](BUILD.md)
+[변경 기록](CHANGELOG.md) · [로드맵](ROADMAP.md) · [개발 기록](docs/history/STATUS.md) · [개발자용 빌드와 시험](docs/history/BUILD08.md)
 
 자체 코드는 [Apache-2.0](LICENSE)을 따릅니다. [외부 코드 고지](NOTICE.txt)와 [Windows 구성 요소 안내](evidence/E/engine.md)를 참고하세요.
 
