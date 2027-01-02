@@ -125,11 +125,26 @@ def bin_test():
         f.quit(30)
     out = trash.back(S); got = {p.name: p.read_bytes() for p in (S/VAULT).rglob('*') if p.is_file()} if (S/VAULT).exists() else {}
     ok('휴지통에서 5개를 모두 되찾음', got == sent and len(got) == 5, out[-2] if len(out) > 1 else out)
+def words_test():
+    """못 옮기는 것을 없다고 하지 않고, 정리가 끝나도 치던 글을 건드리지 않는다."""
+    S, D = ROOT/'lab/neat4-pc', ROOT/'lab/neat4-data'
+    for p in (S, D): shutil.rmtree(p, ignore_errors=True)
+    for n in ('바탕화면', '문서', '다운로드', '사진', '드라이브'): (S/n).mkdir(parents=True)
+    down = S/'다운로드'
+    for n in ('과제.hwp', '과제(1).hwp'): (down/n).write_text('같은 과제', encoding='utf8')
+    h = k.CreateFileW(str(down/'과제(1).hwp'), 0x40000000, 0, None, 3, 0, None)
+    with Finder(D, S) as f:
+        first(f); f.click(TAB); cards(f); t = f.text(CARDS[0]).replace('\n', ' '); ok('열려 있어 못 옮기는 것을 없다고 하지 않음', '옮길 수 있는 것이 없어요' in t, t)
+        f.click(CARDS[0]); until(lambda: f.seen(NLIST) or '뺀 파일' in f.text(LINE), '이유'); ok('이유를 보여 줌', '다른 프로그램이 열어' in f.text(LINE), f.text(LINE).replace('\n', ' ')); k.CloseHandle(P(h)); f.click(BACK)
+        for i in range(400): (down/f'묶음 {i}.zip').write_bytes(b'z'*(i+1))
+        cards(f); f.click(TAB); f.click(BACK) if f.seen(BACK) else None; f.click(30); f.click(TAB); time.sleep(.5); card(f, 1); f.click(GO); until(lambda: files(down/'묶음과 설치 파일') > 20, '옮기는 중'); f.click(30); until(lambda: f.seen(EDIT), '찾기'); f.type('묶음 12')
+        until(lambda: files(down/'묶음과 설치 파일') >= 400, '끝', 120); time.sleep(.8); a = C.c_uint(); b = C.c_uint(); r = u.SendMessageW(f.ctl(EDIT), 0xb0, 0, 0); ok('정리가 끝나도 치던 글이 그대로', f.text(EDIT) == '묶음 12' and (r & 0xffff) == (r >> 16 & 0xffff) and f.seen(EDIT), f'선택 {r & 0xffff}~{r >> 16 & 0xffff}')
+        f.click(TAB); until(lambda: f.seen(OKAY), '결과'); ok('결과는 정리 탭에 남음', f.text(TITLE).endswith('나눴어요'), f.text(TITLE)); f.quit(30)
 def fact_small(r): return {str(p.relative_to(r)): (p.stat().st_size, p.stat().st_mtime_ns) for p in r.rglob('*') if p.is_file()}
 def old(p):
     """만든 날과 바뀐 날을 120일 전으로."""
     os.utime(p, (OLD, OLD)); h = k.CreateFileW(str(p), 0x100, 7, None, 3, 0, None); t = int((OLD + 11644473600)*10**7); ft = W.FILETIME(t & 0xffffffff, t >> 32); k.SetFileTime(P(h), C.byref(ft), None, C.byref(ft)); k.CloseHandle(P(h))
 k.CreateFileW.restype = P
 if __name__ == '__main__':
-    for t in [big_test, small_test, bin_test] if len(sys.argv) < 2 else [globals()[a] for a in sys.argv[1:]]: t()
+    for t in [big_test, small_test, bin_test, words_test] if len(sys.argv) < 2 else [globals()[a] for a in sys.argv[1:]]: t()
     print(sum(results), '통과', len(results)-sum(results), '실패'); sys.exit(not all(results))

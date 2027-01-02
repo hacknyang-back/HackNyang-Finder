@@ -198,7 +198,7 @@ pub fn survey(dir: &Path, go: &dyn Fn() -> bool) -> std::io::Result<Survey> {
         out.folders.insert(top.name(r).to_lowercase());
     }
     for d in below {
-        let (mut shut, mut things, mut stack) = (false, vec![], vec![d]);
+        let (mut shut, mut denied, mut things, mut stack) = (false, false, vec![], vec![d]);
         while let Some(d) = stack.pop() {
             if !go() {
                 return Ok(out);
@@ -210,14 +210,12 @@ pub fn survey(dir: &Path, go: &dyn Fn() -> bool) -> std::io::Result<Survey> {
                     stack.extend(more)
                 }
                 // 다 보지 못한 폴더는 안전한 쪽으로 건너뛴다.
-                Err(_) => {
-                    out.denied += 1;
-                    shut = true
-                }
+                Err(_) => denied = true,
             }
         }
-        out.shut += shut as usize;
-        things.iter_mut().for_each(|t| t.shut = shut);
+        out.denied += denied as usize;
+        out.shut += (shut && !denied) as usize;
+        things.iter_mut().for_each(|t| t.shut = shut || denied);
         out.things.extend(things)
     }
     out.bytes = out.things.iter().map(|t| t.size).sum();

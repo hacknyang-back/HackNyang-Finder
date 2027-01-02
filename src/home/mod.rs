@@ -139,7 +139,8 @@ struct Settings {
     sort: u8,
     /// 정리할 폴더. 고르지 않았으면 다운로드다.
     tidy: Option<PathBuf>,
-    cloud_told: bool,
+    /// OneDrive 안내를 본 것. 1은 나누기, 2는 보관함.
+    cloud_told: u8,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -151,7 +152,7 @@ impl Default for Settings {
             opened: Opened::default(),
             sort: 0,
             tidy: None,
-            cloud_told: false,
+            cloud_told: 0,
         }
     }
 }
@@ -777,6 +778,7 @@ impl App {
         if !self.set.borrow().ready {
             return self.window(Page::Welcome);
         }
+        // 하다 만 정리는 한 번만 먼저 알린다. 찾기를 계속 가로막지 않는다.
         if self.neat_stuck() && self.page.get() != Page::Neat {
             return self.open_neat();
         }

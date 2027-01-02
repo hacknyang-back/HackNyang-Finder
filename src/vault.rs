@@ -29,6 +29,7 @@ pub enum Why {
     Gone,
     Taken,
     Keep,
+    Last,
     Links,
     Streams,
     ReadOnly,
@@ -53,6 +54,7 @@ impl Why {
             Self::Gone => "그사이 없어졌거나 다른 곳으로 옮겨졌어요",
             Self::Taken => "옮길 자리에 같은 이름이 있어요",
             Self::Keep => "남길 파일이 바뀌었거나 없어졌어요",
+            Self::Last => "남긴 파일이 없어져서 이것이 마지막 하나예요",
             Self::Links => "다른 이름으로도 이어진 파일이에요",
             Self::Streams => "숨은 추가 내용이 붙어 있어요",
             Self::ReadOnly => "읽기 전용이에요",
@@ -149,6 +151,8 @@ pub enum Step {
     Skip(Why),
     Back,
     Binned,
+    /// 사용자가 그 뒤 직접 옮기거나 지웠다. 기록에는 쓰지 않는다.
+    Away,
 }
 
 /// 정리 한 번의 기록 전체.
@@ -159,6 +163,8 @@ pub struct Job {
     pub steps: Vec<Step>,
     /// 되돌리지 못한 이유.
     pub stays: BTreeMap<u32, Why>,
+    /// 그 드라이브가 지금 연결되어 있지 않다.
+    pub off: bool,
     made: Vec<PathBuf>,
     ended: bool,
     back: bool,
@@ -215,22 +221,48 @@ impl Job {
     }
     /// 기록보다 실제 자리를 믿는다. 옮긴 직후 꺼졌으면 기록이 한 줄 늦을 수 있다.
     fn settle(&mut self) {
+        self.off = !self.plan.ready();
         for n in self.late() {
             self.take(n)
         }
+        if !self.off {
+            for (s, m) in self.steps.iter_mut().zip(&self.plan.moves) {
+                if *s == Step::Moved && gone(&m.to, m.mark.id) {
+                    *s = Step::Away
+                }
+            }
+        }
     }
-    /// 실제로는 끝났는데 아직 적지 못한 줄.
+    /// 실제로는 끝났는데 아직 적지 못한 줄. 휴지통에서 보관함으로 복원한 것도 여기서 알아본다.
     fn late(&self) -> Vec<Note> {
+        if self.off {
+            return vec![];
+        }
         let both = self.steps.iter().zip(&self.plan.moves).enumerate();
         both.filter_map(|(i, (s, m))| match s {
-            Step::Wait if at(&m.to, m.mark.id) => Some(Note::Done(i as _)),
+            Step::Wait | Step::Skip(_) | Step::Binned if at(&m.to, m.mark.id) => {
+                Some(Note::Done(i as _))
+            }
             Step::Moved if self.back && at(&m.from, m.mark.id) => Some(Note::Undone(i as _)),
             _ => None,
         })
         .collect()
     }
 }
-
+impl Plan {
+    /// 정리한 바로 그 드라이브가 연결되어 있는지. 아니면 아무것도 단정하지 않는다.
+    fn ready(&self) -> bool {
+        self.moves.iter().take(1).all(|m| {
+            [&m.from, &m.to].iter().all(|p| {
+                p.ancestors()
+                    .last()
+                    .and_then(|top| open(&long(top), false).ok())
+                    .and_then(|f| info_id(&f).ok())
+                    .is_some_and(|n| n.0 == m.mark.id.0)
+            })
+        })
+    }
+}
 const TAIL: &str = "dat";
 fn file(dir: &Path, stamp: u64) -> PathBuf {
     dir.join(format!("{stamp:020}.{TAIL}"))
@@ -271,6 +303,7 @@ fn read(dir: &Path, seal: &Seal, stamp: u64) -> io::Result<Option<Job>> {
                     steps: vec![Step::Wait; plan.moves.len()],
                     plan,
                     stays: BTreeMap::new(),
+                    off: false,
                     made: vec![],
                     ended: false,
                     back: false,
@@ -454,6 +487,51 @@ pub fn at(p: &Path, id: Id) -> bool {
         .and_then(|f| info_id(&f))
         .is_ok_and(|n| n == id)
 }
+/// 그 자리에 없는 것이 확실할 때만 참이다. 열지 못한 것은 없는 것이 아니다.
+fn gone(p: &Path, id: Id) -> bool {
+    match open(&long(p), false) {
+        Ok(f) => info_id(&f).is_ok_and(|n| n != id),
+        Err(e) => e.kind() == io::ErrorKind::NotFound,
+    }
+}
+/// 남기기로 한 파일이 아직 있는지. 이름이나 폴더가 바뀌었어도 파일 번호로 찾는다.
+fn alive(keep: &Path, id: Id, near: &Path) -> bool {
+    if fs::symlink_metadata(long(keep)).is_ok_and(|m| m.is_file()) {
+        return true;
+    }
+    let Ok(side) = open(&long(near), false) else {
+        return false;
+    };
+    let what = FILE_ID_DESCRIPTOR {
+        dwSize: size_of::<FILE_ID_DESCRIPTOR>() as _,
+        Type: ExtendedFileIdType,
+        Anonymous: FILE_ID_DESCRIPTOR_0 {
+            ExtendedFileId: FILE_ID_128 { Identifier: id.1 },
+        },
+    };
+    let h = unsafe {
+        OpenFileById(
+            side.as_raw_handle(),
+            &what,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+    };
+    if h == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let f = unsafe { <File as std::os::windows::io::FromRawHandle>::from_raw_handle(h) };
+    let mut b = vec![0u16; 32768];
+    let n = unsafe { GetFinalPathNameByHandleW(f.as_raw_handle(), b.as_mut_ptr(), 32768, 0) };
+    // 휴지통에 든 것은 남아 있는 것으로 치지 않는다.
+    n > 0
+        && n < 32768
+        && !String::from_utf16_lossy(&b[..n as usize])
+            .to_ascii_lowercase()
+            .contains("\\$recycle.bin\\")
+}
 fn info_id(f: &File) -> io::Result<Id> {
     let mut a = FILE_ID_INFO::default();
     let ok = unsafe {
@@ -548,7 +626,10 @@ impl Pins {
         };
         let f = open(FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY)
             .or_else(|_| open(FILE_READ_ATTRIBUTES | FILE_TRAVERSE))
-            .map_err(|_| Why::Folder)?;
+            .map_err(|e| match Why::from(&e) {
+                Why::Denied => Why::Denied,
+                _ => Why::Folder,
+            })?;
         let a = f
             .metadata()
             .map(|m| std::os::windows::fs::MetadataExt::file_attributes(&m))
@@ -571,6 +652,9 @@ pub type Tell<'a> = &'a mut dyn FnMut(usize, usize);
 impl<'a> Work<'a> {
     /// 계획 전체를 디스크에 남긴 뒤에야 시작할 수 있다.
     pub fn new(dir: &Path, seal: &'a Seal, plan: Plan) -> io::Result<Self> {
+        if !plan.ready() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
         crate::seal::folder(dir)?;
         let mut stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -594,14 +678,22 @@ impl<'a> Work<'a> {
             stamp,
             seq: 0,
         };
-        log.add(&Note::Plan(plan))?;
-        log.f.sync_all()?;
+        let wrote = log.add(&Note::Plan(plan)).and_then(|_| log.f.sync_all());
         drop(log);
+        if let Err(e) = wrote {
+            // 아직 아무것도 옮기지 않았다. 쓰다 만 기록은 남기지 않는다.
+            let _ = fs::remove_file(file(dir, stamp));
+            return Err(e);
+        }
         Self::again(dir, seal, stamp)
     }
     /// 지난 기록에 이어서 쓴다.
     pub fn again(dir: &Path, seal: &'a Seal, stamp: u64) -> io::Result<Self> {
         let job = read(dir, seal, stamp)?.ok_or(io::ErrorKind::InvalidData)?;
+        // 드라이브가 없을 때 이어서 하면 옮긴 것을 안 옮겼다고 적게 된다. 기록에 손대지 않는다.
+        if !job.plan.ready() {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
         let path = file(dir, stamp);
         let mut f = OpenOptions::new()
             .write(true)
@@ -796,6 +888,9 @@ impl<'a> Work<'a> {
                     Err(Why::Stopped)
                 } else if !at(&m.to, m.mark.id) {
                     Err(Why::Gone)
+                } else if m.keep.as_ref().is_some_and(|(k, n)| !alive(k, n.id, &m.to)) {
+                    // 남긴 파일이 없어졌으면 보관함의 것이 마지막 하나다.
+                    Err(Why::Last)
                 } else {
                     self.pins
                         .pin(m.to.parent().unwrap_or(&m.to))
@@ -831,7 +926,10 @@ impl<'a> Work<'a> {
     }
     /// 아무것도 옮기지 않은 정리는 기록도 남기지 않는다.
     pub fn drop_if_nothing(self) {
-        if self.job.ended && self.job.count(|s| matches!(s, Step::Skip(_))) == self.job.steps.len()
+        if self.job.ended
+            && self.job.plan.ready()
+            && self.job.late().is_empty()
+            && self.job.count(|s| matches!(s, Step::Skip(_))) == self.job.steps.len()
         {
             let p = self.path.clone();
             drop(self);

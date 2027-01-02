@@ -311,7 +311,7 @@ fn recycle_bin_only() {
     let c = case();
     let p = c.write("받은 것/휴지통 시험.exe", "파인더가 시험으로 만든 파일");
     let free = space(&p);
-    println!("휴지통 여유 {free}");
+
     // 휴지통보다 큰 파일은 먼저 거절한다. 실제로는 자리를 차지하지 않는 파일로 본다.
     let big = c.root.join("받은 것\\너무 큼.exe");
     let f = File::create(&big).unwrap();
@@ -386,4 +386,90 @@ fn a_kill_between_move_and_record_is_remembered() {
         assert_eq!((j.moved(), j.count(|s| s == Step::Back)), (0, 3), "{cut}");
         assert!(!j.stuck());
     }
+}
+
+/// 드라이브가 없을 때는 아무것도 단정하지 않는다. 다시 연결하면 모두 되돌릴 수 있다.
+#[test]
+fn a_missing_drive_keeps_the_journal() {
+    let c = case();
+    for n in ["가.exe", "나.exe"] {
+        c.write(&format!("받은 것/{n}"), n);
+    }
+    let before = snapshot(&c.root);
+    let mut plan = c.plan(&["가.exe", "나.exe"], None);
+    let mut w = c.work(plan.clone());
+    w.run(&Control::default(), &mut quiet).unwrap();
+    let real = w.job.stamp;
+    drop(w);
+    // 다른 디스크가 같은 글자로 꽂힌 셈이 되게 디스크 번호만 바꾼 계획.
+    plan.moves.iter_mut().for_each(|m| m.mark.id.0 ^= 1);
+    let other = Work::new(&c.store, &c.seal, plan.clone());
+    assert!(other.is_err_and(|e| e.kind() == io::ErrorKind::NotConnected));
+    assert_eq!(past(&c.store, &c.seal).0.len(), 1);
+    // 계획만 디스크에 남고 전원이 나간 기록.
+    let mut log = Log {
+        f: File::create(file(&c.store, real + 1)).unwrap(),
+        seal: &c.seal,
+        stamp: real + 1,
+        seq: 0,
+    };
+    log.add(&Note::Plan(plan)).unwrap();
+    drop(log);
+    let (jobs, _) = past(&c.store, &c.seal);
+    let lost = jobs.iter().find(|j| j.stamp != real).unwrap();
+    assert!(lost.off && lost.stuck() && lost.count(|s| s == Step::Wait) == 2);
+    let size = fs::metadata(file(&c.store, lost.stamp)).unwrap().len();
+    assert!(Work::again(&c.store, &c.seal, lost.stamp).is_err());
+    assert_eq!(
+        fs::metadata(file(&c.store, lost.stamp)).unwrap().len(),
+        size
+    );
+    let mut w = Work::again(&c.store, &c.seal, real).unwrap();
+    w.undo(&Control::default(), &mut quiet).unwrap();
+    assert_eq!(snapshot(&c.root), before);
+}
+
+/// 건너뛰었다고 잘못 적혔어도 보관함에 있으면 다시 알아본다. 사라진 것은 있다고 하지 않는다.
+#[test]
+fn the_list_says_what_is_really_there() {
+    let c = case();
+    for n in ["가.exe", "나.exe", "다.exe"] {
+        c.write(&format!("받은 것/{n}"), n);
+    }
+    let mut w = c.work(c.plan(&["가.exe", "나.exe", "다.exe"], None));
+    w.run(&Control::default(), &mut quiet).unwrap();
+    w.note(Note::Skip(0, Why::Folder)).unwrap();
+    // 휴지통에서 보관함으로 복원한 것과 같은 모습.
+    w.note(Note::Binned(1)).unwrap();
+    drop(w);
+    fs::remove_file(c.room().join("다.exe")).unwrap();
+    let j = &past(&c.store, &c.seal).0[0];
+    assert_eq!(j.steps, [Step::Moved, Step::Moved, Step::Away]);
+    let stamp = j.stamp;
+    let mut w = Work::again(&c.store, &c.seal, stamp).unwrap();
+    w.undo(&Control::default(), &mut quiet).unwrap();
+    assert_eq!(
+        (w.job.count(|s| s == Step::Back), w.job.stays[&2]),
+        (2, Why::Gone)
+    );
+}
+
+/// 남긴 파일은 이름을 바꿔도 알아보고, 지웠으면 보관함의 마지막 하나를 비우지 않는다.
+#[test]
+fn the_last_copy_stays_in_the_vault() {
+    let c = case();
+    let keep = c.write("받은 것/과제.hwp", "같음");
+    c.write("받은 것/과제(1).hwp", "같음");
+    let id = c.mark(&keep).id;
+    let mut w = c.work(c.plan(&["과제(1).hwp"], Some(&keep)));
+    w.run(&Control::default(), &mut quiet).unwrap();
+    let there = c.room().join("과제(1).hwp");
+    let moved = c.root.join("받은 것\\안\\새 이름.hwp");
+    fs::rename(&keep, &moved).unwrap();
+    assert!(alive(&keep, id, &there));
+    fs::remove_file(&moved).unwrap();
+    assert!(!alive(&keep, id, &there));
+    let left = w.empty(&Control::default(), &mut quiet).unwrap();
+    assert_eq!(left, BTreeMap::from([(Why::Last, 1)]));
+    assert!(there.exists());
 }

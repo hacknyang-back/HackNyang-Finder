@@ -47,6 +47,7 @@ pub struct Last {
     good: usize,
     left: BTreeMap<Why, usize>,
     broken: bool,
+    off: bool,
 }
 #[derive(Clone, Default)]
 pub struct Board {
@@ -154,6 +155,7 @@ impl Hand {
             good: 0,
             left: BTreeMap::new(),
             broken: true,
+            off: matches!(&job, Err(e) if e.kind() == std::io::ErrorKind::NotConnected),
         };
         if let Ok(mut w) = job {
             let all = w.job.steps.len();
@@ -272,6 +274,7 @@ pub struct Table {
     pub board: Board,
     draft: Option<Arc<Draft>>,
     picks: Vec<bool>,
+    told: bool,
 }
 impl Table {
     fn chosen(&self) -> usize {
@@ -381,6 +384,12 @@ impl App {
         };
         let busy = self.table.borrow().board.busy.is_some();
         if desk == Desk::Work && !busy && self.table.borrow().board.last.is_some() {
+            if self.page.get() != Page::Neat {
+                // 다른 화면에서 글을 치는 중일 수 있다. 알리기만 한다.
+                self.table.borrow_mut().desk = Desk::Done;
+                self.say("정리 일이 끝났어요. 결과는 정리 탭에 있어요.");
+                return;
+            }
             // 결과를 먼저 보인 다음 남은 것을 다시 센다.
             self.desk(Desk::Done);
             return;
@@ -388,6 +397,7 @@ impl App {
         if first && self.table.borrow().stuck().is_some() && self.set.borrow().ready {
             self.table.borrow_mut().desk = Desk::Stuck;
             if unsafe { IsWindowVisible(self.h) != 0 } {
+                self.table.borrow_mut().told = true;
                 self.window(Page::Neat)
             }
             return;
@@ -409,7 +419,10 @@ impl App {
         self.table.borrow().desk == Desk::Done
     }
     pub fn neat_stuck(&self) -> bool {
-        self.table.borrow().stuck().is_some()
+        let mut t = self.table.borrow_mut();
+        let yes = !t.told && t.stuck().is_some();
+        t.told |= yes;
+        yes
     }
 
     /// 지금 화면의 글을 모두 채운다.
@@ -454,6 +467,13 @@ impl App {
                                 say::many(s.shut)
                             )
                         }
+                        if s.denied > 0 {
+                            l += &format!(
+                                "{}읽지 못한 폴더 {}개는 뺐어요.",
+                                if s.shut > 0 { " " } else { "\n" },
+                                say::many(s.denied)
+                            )
+                        }
                         l
                     }
                 };
@@ -476,6 +496,11 @@ impl App {
                                 )
                             }
                             None => "세는 중".into(),
+                            // 없는 것과 못 옮기는 것은 다르다.
+                            Some(d) if d.plan.moves.is_empty() && !d.left.is_empty() => format!(
+                                "옮길 수 있는 것이 없어요 · 뺀 파일 {}개",
+                                say::many(d.left.values().sum::<usize>())
+                            ),
                             Some(d) if d.plan.moves.is_empty() => [
                                 "똑같은 파일이 없어요",
                                 "나눌 파일이 없어요",
@@ -566,6 +591,7 @@ impl App {
                 if let Some(l) = &b.last {
                     let n = say::many(l.good);
                     title = match l.what {
+                        _ if l.off => "정리한 드라이브를 찾지 못했어요".into(),
                         _ if l.broken => "끝까지 하지 못했어요".into(),
                         What::Tidy if l.good == 0 => "옮긴 파일이 없어요".into(),
                         What::Tidy => format!("{n}개를 {}", verb(l.card)),
@@ -573,7 +599,9 @@ impl App {
                         What::Empty if l.good == 0 => "휴지통으로 보낸 파일이 없어요".into(),
                         What::Empty => format!("{n}개를 휴지통으로 보냈어요"),
                     };
-                    lead = if l.broken {
+                    lead = if l.off {
+                        "옮긴 파일이 있는 드라이브를 연결한 뒤 다시 해 주세요. 아무것도 바꾸지 않았고 기록도 그대로예요.".into()
+                    } else if l.broken {
                         "정리 기록을 쓰지 못해서 멈췄어요. 디스크 공간을 확인해 주세요. 옮긴 것은 지난 정리에서 되돌릴 수 있어요.".into()
                     } else if !l.left.is_empty() {
                         let n = l.left.values().sum::<usize>();
@@ -599,7 +627,7 @@ impl App {
             }
             Desk::Past => {
                 head = "지난 정리와 보관함".into();
-                let sum = b.past.iter().filter(|j| j.plan.room.is_some());
+                let sum = b.past.iter().filter(|j| !j.off && j.plan.room.is_some());
                 let (n, size) = sum.fold((0, 0), |a, j| (a.0 + j.moved(), a.1 + j.bytes()));
                 line = if n > 0 {
                     format!(
@@ -612,7 +640,7 @@ impl App {
                 };
                 if b.bad > 0 {
                     line += &format!(
-                        "\n읽지 못한 정리 기록이 {}개 있어요. 파일은 보관함 폴더에 그대로 있어요.",
+                        "\n읽지 못한 정리 기록이 {}개 있어요. 옮긴 파일은 보관함이나 종류별 폴더에 그대로 있어요.",
                         b.bad
                     )
                 }
@@ -655,7 +683,7 @@ impl App {
             }
         }
         if t.desk == Desk::Cards {
-            let n = b.past.iter().filter(|j| j.plan.room.is_some());
+            let n = b.past.iter().filter(|j| !j.off && j.plan.room.is_some());
             let (n, size) = n.fold((0, 0), |a, j| (a.0 + j.moved(), a.1 + j.bytes()));
             self.set(
                 id::N_PAST,
@@ -851,6 +879,13 @@ impl App {
         if bin > 0 {
             v.push(format!("{}개를 휴지통으로 보냈어요", say::many(bin)))
         }
+        let away = j.count(|s| s == Step::Away);
+        if away > 0 {
+            v.push(format!("그 뒤 직접 옮기거나 지운 것 {}개", say::many(away)))
+        }
+        if j.off {
+            v.push("드라이브가 연결되어 있지 않아요".into())
+        }
         if let Some(w) = j.stays.values().next() {
             v.push(format!(
                 "되돌리지 못한 것 {}개({})",
@@ -1025,16 +1060,28 @@ impl App {
         if plan.moves.is_empty() {
             return self.say("옮길 파일을 먼저 골라 주세요.");
         }
-        if synced(&plan.dir) && !self.set.borrow().cloud_told {
+        // 보관함은 OneDrive 밖에 있어서 나누기와 결과가 다르다.
+        let (bit, words) = if plan.card == 1 {
+            (
+                1,
+                "여기서 옮기면 같은 계정을 쓰는 다른 기기에서도 똑같이 옮겨져요. 되돌리면 다른 기기에서도 돌아와요.\n\n이 안내는 한 번만 보여요.",
+            )
+        } else {
+            (
+                2,
+                "보관함은 OneDrive 밖에 있어요. 치운 파일은 이 PC의 보관함에만 남고, 같은 계정을 쓰는 다른 기기와 OneDrive 웹에서는 없어져요. 되돌리면 다시 올라가요.\n\n이 안내는 한 번만 보여요.",
+            )
+        };
+        if synced(&plan.dir) && self.set.borrow().cloud_told & bit == 0 {
             let sure = self.choose(
                 "OneDrive 안의 폴더예요",
-                "여기서 옮기면 같은 계정을 쓰는 다른 기기에서도 똑같이 옮겨져요. 되돌리면 다른 기기에서도 돌아와요.\n\n이 안내는 한 번만 보여요.",
+                words,
                 &["그만두기", "알겠어요, 옮기기"],
             );
             if sure != Some(1) {
                 return;
             }
-            self.set.borrow_mut().cloud_told = true;
+            self.set.borrow_mut().cloud_told |= bit;
             self.save()
         }
         self.begin(Order::Run(plan))
@@ -1088,7 +1135,7 @@ impl App {
                         !t.board.big.is_empty()
                     } else {
                         match t.board.drafts[n as usize].clone() {
-                            Some(d) if !d.plan.moves.is_empty() => {
+                            Some(d) if !d.plan.moves.is_empty() || !d.left.is_empty() => {
                                 // 설치 파일은 하나씩 고르게 한다.
                                 t.picks = vec![n != 2; d.plan.moves.len()];
                                 t.draft = Some(d);
