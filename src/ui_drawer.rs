@@ -260,7 +260,7 @@ impl App {
         self.j.view_id += 1;
         self.v.mode = 131;
         self.drawer.editing = editing.then(|| p.clone());
-        set(self.h, 6, "검색냥   /   작업 서랍");
+        set(self.h, 6, "전문가   /   작업 서랍");
         self.status(&p.summary);
         self.display(p)
     }

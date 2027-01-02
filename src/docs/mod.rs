@@ -2,6 +2,7 @@
 mod legacy;
 pub mod lesson;
 mod package;
+mod paper;
 mod pdf;
 pub mod related;
 pub mod text;

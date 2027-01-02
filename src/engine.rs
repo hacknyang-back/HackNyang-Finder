@@ -698,8 +698,8 @@ impl Names {
                 seen: Some(HashSet::new()),
             })
         }
-        self.fresh = true;
-        self.s.walking.store(true, Relaxed);
+        self.fresh = !self.walks.is_empty();
+        self.s.walking.store(self.fresh, Relaxed);
         self.s.status.lock().unwrap().walking = !self.walks.is_empty();
         self.s.tell()
     }

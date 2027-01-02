@@ -541,12 +541,22 @@ fn read(f: &mut File, ext: &str) -> Out<Sheet> {
         return Err(State::Big);
     }
     let b = piece(f, 0, len)?;
-    let doc = if ext == "pdf" {
-        pdf::parse(&b)
-    } else {
-        legacy::parse(&b)
+    if ext == "pdf" {
+        let sheet = std::cell::RefCell::new(out);
+        let cut = paper::read(
+            &b,
+            &mut |n| sheet.borrow_mut().at(format!("{n}쪽")),
+            &mut |s| sheet.borrow_mut().line(s),
+            &|| sheet.borrow().full,
+        )?;
+        let mut out = sheet.into_inner();
+        if out.text.is_empty() {
+            return Err(State::Image);
+        }
+        out.full |= cut;
+        return Ok(out);
     }
-    .map_err(old_error)?;
+    let doc = legacy::parse(&b).map_err(old_error)?;
     let mut page = 0;
     for (kind, text) in &doc.blocks {
         if kind == "page" {
@@ -554,9 +564,6 @@ fn read(f: &mut File, ext: &str) -> Out<Sheet> {
             out.at(format!("{page}쪽"))
         }
         out.line(text)
-    }
-    if out.text.is_empty() && ext == "pdf" {
-        return Err(State::Image);
     }
     out.full |= doc.partial;
     Ok(out)

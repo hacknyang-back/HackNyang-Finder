@@ -220,7 +220,7 @@ pub fn open(owner: HWND, font: HFONT) {
         let h = CreateWindowExW(
             0,
             class.lpszClassName,
-            w!("검색냥   /   나란히 보기"),
+            w!("전문가   /   나란히 보기"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
